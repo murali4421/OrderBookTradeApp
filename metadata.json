@@ -1,0 +1,8 @@
+{
+  "name": "Remix OrderBlock Terminal",
+  "description": "Intraday NSE F\u0026O Order Block, Liquidity Zone, Sector Flow, and Trading Journal Terminal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
