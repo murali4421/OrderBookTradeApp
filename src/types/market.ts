@@ -48,20 +48,11 @@ export type OiBuildupLabel =
   | 'SHORT BUILD-UP'
   | 'LONG UNWINDING';
 
-export interface StockUniverseSeed {
+export interface LiveStockQuote {
   symbol: string;
   name: string;
   sector: string;
-  basePrice: number;
-  lotSize: number;
-  atrPct: number;
-  liquidityScore: number; // 1-100
-  biasSeed: number; // -2.5 to +2.5
-  eventRisk?: string;
-}
-
-export interface LiveStockQuote {
-  symbol: string;
+  industry?: string;
   ltp: number;
   prevClose: number;
   open: number;
@@ -69,8 +60,18 @@ export interface LiveStockQuote {
   dayLow: number;
   volume: number;
   pctChange: number;
+  pointsChange?: number;
+  atr?: number;
+  vwap?: number;
+  relativeVolume?: number;
+  valueTraded?: number;
+  marketCap?: number;
+  techRating?: number; // -1 to +1 from TradingView Recommend.All
+  high52W?: number;
+  low52W?: number;
   sessionDate?: string;
   candles: Candle[];
+  hasRealIntradayCandles?: boolean;
 }
 
 export interface MarketFeedResponse {
@@ -84,6 +85,7 @@ export interface MarketFeedResponse {
   feedMode: 'NSE_LIVE' | 'NSE_LAST_SESSION' | 'LOCAL_SIM';
   fetchedAt: string;
   stockCount: number;
+  sectorCount?: number;
   stocks: LiveStockQuote[];
 }
 
@@ -91,15 +93,19 @@ export interface StockSetup {
   symbol: string;
   name: string;
   sector: string;
+  industry?: string;
   lotSize: number;
   prevClose: number;
   openPrice: number;
   ltp: number;
+  dayHigh: number;
+  dayLow: number;
+  volume: number;
   pointsChange: number;
   pctChange: number;
   intradayPct: number;
   normalMove: number;
-  strength: number; // signed ATR multiple: (ltp - open) / normalMove
+  strength: number; // signed ATR multiple
   absStrength: number;
   strengthSeries: number[]; // Normalized strength trajectory per candle for flow map
   liquidityScore: number;
@@ -122,6 +128,12 @@ export interface StockSetup {
   vwap: number;
   aboveVwap: boolean;
   isLiveFeed?: boolean;
+  relativeVolume?: number;
+  valueTraded?: number;
+  marketCap?: number;
+  techRating?: number;
+  high52W?: number;
+  low52W?: number;
 }
 
 export interface SectorFlowItem {

@@ -2,31 +2,45 @@ import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { FNO_UNIVERSE, roundTick } from './src/data/fnoUniverse.ts';
+import { buildLiveBridgeCandles, roundTick } from './src/data/fnoUniverse.ts';
 import { getIstMarketSchedule } from './src/data/marketSchedule.ts';
 import type { Candle, LiveStockQuote, MarketFeedResponse } from './src/types/market.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const ALLOWED_SYMBOLS = new Set(FNO_UNIVERSE.map((s) => s.symbol));
-const YF_HEADERS = {
+const BROWSER_HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   Accept: 'application/json,text/plain,*/*',
 };
 
-interface CacheState {
+const TRADINGVIEW_SCAN_URL = 'https://scanner.tradingview.com/india/scan';
+const SYMBOL_REGEX = /^[A-Z0-9&_-]{1,24}$/;
+
+interface CandleCacheEntry {
+  candles: Candle[];
+  prevClose: number;
+  sessionDate: string;
+  fetchedAtMs: number;
+  inFlight: Promise<void> | null;
+}
+
+interface FeedCacheState {
   payload: MarketFeedResponse | null;
   fetchedAtMs: number;
   inFlight: Promise<MarketFeedResponse> | null;
 }
 
-const cache: CacheState = {
+const feedCache: FeedCacheState = {
   payload: null,
   fetchedAtMs: 0,
   inFlight: null,
 };
+
+const candleCache = new Map<string, CandleCacheEntry>();
+let backgroundCandleQueueRunning = false;
+let nsePortalBlockedUntilMs = 0;
 
 function formatIstTime(unixSeconds: number): string {
   const d = new Date(unixSeconds * 1000);
@@ -56,7 +70,7 @@ function formatIstDate(unixSeconds: number): string {
   return `${y}-${m}-${day}`;
 }
 
-interface NsePortalQuote {
+interface NseDirectRow {
   symbol: string;
   ltp: number;
   prevClose: number;
@@ -65,23 +79,28 @@ interface NsePortalQuote {
   dayLow: number;
   volume: number;
   pctChange: number;
+  sessionDate?: string;
 }
 
-async function tryFetchDirectNsePortal(): Promise<Map<string, NsePortalQuote>> {
-  const map = new Map<string, NsePortalQuote>();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+async function tryFetchDirectNsePortal(): Promise<Map<string, NseDirectRow>> {
+  const map = new Map<string, NseDirectRow>();
+  if (Date.now() < nsePortalBlockedUntilMs) return map;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1600);
   try {
     const homeRes = await fetch('https://www.nseindia.com/', {
       headers: {
-        'User-Agent': YF_HEADERS['User-Agent'],
+        'User-Agent': BROWSER_HEADERS['User-Agent'],
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
       },
       signal: controller.signal,
     });
-    if (!homeRes.ok) return map;
+    if (!homeRes.ok) {
+      nsePortalBlockedUntilMs = Date.now() + 120_000;
+      return map;
+    }
 
     const setCookies = homeRes.headers.getSetCookie?.() || [];
     const cookieHeader = setCookies
@@ -90,27 +109,32 @@ async function tryFetchDirectNsePortal(): Promise<Map<string, NsePortalQuote>> {
       .join('; ');
 
     const apiRes = await fetch(
-      'https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O',
+      'https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20100',
       {
         headers: {
-          ...YF_HEADERS,
+          ...BROWSER_HEADERS,
           Referer: 'https://www.nseindia.com/market-data/live-equity-market',
           Cookie: cookieHeader,
         },
         signal: controller.signal,
       }
     );
-    if (!apiRes.ok) return map;
+    if (!apiRes.ok) {
+      nsePortalBlockedUntilMs = Date.now() + 120_000;
+      return map;
+    }
 
     const json = (await apiRes.json()) as {
       data?: Array<Record<string, unknown>>;
     };
     for (const row of json.data || []) {
-      const sym = String(row.symbol || '').toUpperCase();
-      if (!ALLOWED_SYMBOLS.has(sym)) continue;
+      const sym = String(row.symbol || '').toUpperCase().trim();
+      if (!sym || sym.includes('NIFTY') || !SYMBOL_REGEX.test(sym)) continue;
+      const ltp = Number(row.lastPrice || 0);
+      if (!(ltp > 0)) continue;
       map.set(sym, {
         symbol: sym,
-        ltp: Number(row.lastPrice || 0),
+        ltp,
         prevClose: Number(row.previousClose || 0),
         open: Number(row.open || 0),
         dayHigh: Number(row.dayHigh || 0),
@@ -120,129 +144,195 @@ async function tryFetchDirectNsePortal(): Promise<Map<string, NsePortalQuote>> {
       });
     }
   } catch {
-    // Cloud IP WAF or timeout — NSE exchange 5m intraday feed fills all quotes cleanly
+    nsePortalBlockedUntilMs = Date.now() + 120_000;
   } finally {
     clearTimeout(timer);
   }
   return map;
 }
 
-async function fetchNseIntradaySymbol(
-  symbol: string,
-  nseDirect?: NsePortalQuote
-): Promise<LiveStockQuote | null> {
-  if (!ALLOWED_SYMBOLS.has(symbol)) return null;
+interface TvScanRow {
+  s?: string;
+  d?: Array<string | number | null>;
+}
 
+const TV_COLUMNS = [
+  'name',
+  'description',
+  'close',
+  'change',
+  'change_abs',
+  'open',
+  'high',
+  'low',
+  'volume',
+  'sector',
+  'industry',
+  'ATR',
+  'VWAP',
+  'relative_volume_10d_calc',
+  'Value.Traded',
+  'market_cap_basic',
+  'Recommend.All',
+  'price_52_week_high',
+  'price_52_week_low',
+];
+
+function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
+  const d = row.d;
+  if (!Array.isArray(d) || d.length < 10) return null;
+
+  const symbol = String(d[0] || '').toUpperCase().trim();
+  if (!symbol || !SYMBOL_REGEX.test(symbol)) return null;
+
+  const name = String(d[1] || symbol).trim();
+  const ltp = Number(d[2]);
+  const pctChange = Number(d[3]);
+  const pointsChangeRaw = Number(d[4]);
+  const openRaw = Number(d[5]);
+  const highRaw = Number(d[6]);
+  const lowRaw = Number(d[7]);
+  const volumeRaw = Number(d[8]);
+
+  if (!Number.isFinite(ltp) || ltp <= 0 || !Number.isFinite(pctChange)) {
+    return null;
+  }
+
+  const pointsChange = Number.isFinite(pointsChangeRaw)
+    ? roundTick(pointsChangeRaw)
+    : roundTick(ltp - ltp / (1 + pctChange / 100));
+  const prevClose =
+    Math.abs(1 + pctChange / 100) > 0.001
+      ? roundTick(ltp - pointsChange)
+      : roundTick(ltp);
+  const open = Number.isFinite(openRaw) && openRaw > 0 ? roundTick(openRaw) : prevClose;
+  const dayHigh =
+    Number.isFinite(highRaw) && highRaw > 0 ? roundTick(highRaw) : Math.max(open, ltp);
+  const dayLow =
+    Number.isFinite(lowRaw) && lowRaw > 0 ? roundTick(lowRaw) : Math.min(open, ltp);
+  const volume = Number.isFinite(volumeRaw) && volumeRaw > 0 ? Math.round(volumeRaw) : 10000;
+
+  const sector = String(d[9] || 'Indian Equities').trim() || 'Indian Equities';
+  const industry = d[10] ? String(d[10]).trim() : undefined;
+  const atr = Number.isFinite(Number(d[11])) && Number(d[11]) > 0 ? Number(d[11]) : undefined;
+  const vwap = Number.isFinite(Number(d[12])) && Number(d[12]) > 0 ? Number(d[12]) : undefined;
+  const relativeVolume =
+    Number.isFinite(Number(d[13])) && Number(d[13]) > 0 ? Number(d[13]) : undefined;
+  const valueTraded =
+    Number.isFinite(Number(d[14])) && Number(d[14]) > 0 ? Number(d[14]) : undefined;
+  const marketCap =
+    Number.isFinite(Number(d[15])) && Number(d[15]) > 0 ? Number(d[15]) : undefined;
+  const techRating =
+    d[16] !== null && Number.isFinite(Number(d[16])) ? Number(d[16]) : undefined;
+  const high52W =
+    Number.isFinite(Number(d[17])) && Number(d[17]) > 0 ? Number(d[17]) : undefined;
+  const low52W =
+    Number.isFinite(Number(d[18])) && Number(d[18]) > 0 ? Number(d[18]) : undefined;
+
+  return {
+    symbol,
+    name,
+    sector,
+    industry,
+    ltp: roundTick(ltp),
+    prevClose,
+    open,
+    dayHigh,
+    dayLow,
+    volume,
+    pctChange: Number(pctChange.toFixed(2)),
+    pointsChange,
+    atr,
+    vwap,
+    relativeVolume,
+    valueTraded,
+    marketCap,
+    techRating,
+    high52W,
+    low52W,
+    candles: [],
+    hasRealIntradayCandles: false,
+  };
+}
+
+/**
+ * Dynamically reads live NSE India all-stocks & sectors from TradingView's
+ * India Market Movers scanner (`stocks-india/market-movers-all-stocks`),
+ * requiring zero hardcoded stock symbols.
+ */
+async function fetchTradingViewIndiaStocks(limit = 100): Promise<LiveStockQuote[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5500);
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
-    const encoded = encodeURIComponent(`${symbol}.NS`);
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encoded}?range=1d&interval=5m`;
-    const res = await fetch(url, {
-      headers: YF_HEADERS,
+    const res = await fetch(TRADINGVIEW_SCAN_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': BROWSER_HEADERS['User-Agent'],
+        Origin: 'https://www.tradingview.com',
+        Referer: 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/',
+      },
+      body: JSON.stringify({
+        filter: [
+          { left: 'exchange', operation: 'equal', right: 'NSE' },
+          { left: 'type', operation: 'equal', right: 'stock' },
+          { left: 'is_primary', operation: 'equal', right: true },
+          { left: 'close', operation: 'greater', right: 15 },
+          { left: 'volume', operation: 'greater', right: 50000 },
+        ],
+        options: { lang: 'en' },
+        markets: ['india'],
+        symbols: { query: { types: [] }, tickers: [] },
+        columns: TV_COLUMNS,
+        sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
+        range: [0, limit],
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data?: TvScanRow[] };
+    const results: LiveStockQuote[] = [];
+    const seen = new Set<string>();
+
+    for (const row of json.data || []) {
+      const parsed = parseTvQuote(row);
+      if (!parsed || seen.has(parsed.symbol)) continue;
+      seen.add(parsed.symbol);
+      results.push(parsed);
+    }
+
+    return results;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchSingleTvQuote(symbol: string): Promise<LiveStockQuote | null> {
+  if (!SYMBOL_REGEX.test(symbol)) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(TRADINGVIEW_SCAN_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': BROWSER_HEADERS['User-Agent'],
+        Origin: 'https://www.tradingview.com',
+        Referer: 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/',
+      },
+      body: JSON.stringify({
+        symbols: { tickers: [`NSE:${symbol}`] },
+        columns: TV_COLUMNS,
+      }),
       signal: controller.signal,
     });
     if (!res.ok) return null;
-
-    const data = (await res.json()) as {
-      chart?: {
-        result?: Array<{
-          meta?: {
-            regularMarketPrice?: number;
-            chartPreviousClose?: number;
-            previousClose?: number;
-            regularMarketDayHigh?: number;
-            regularMarketDayLow?: number;
-            regularMarketVolume?: number;
-            regularMarketTime?: number;
-          };
-          timestamp?: number[];
-          indicators?: {
-            quote?: Array<{
-              open?: Array<number | null>;
-              high?: Array<number | null>;
-              low?: Array<number | null>;
-              close?: Array<number | null>;
-              volume?: Array<number | null>;
-            }>;
-          };
-        }>;
-      };
-    };
-
-    const result = data.chart?.result?.[0];
-    if (!result || !result.meta) return null;
-
-    const timestamps = result.timestamp || [];
-    const quote = result.indicators?.quote?.[0];
-    if (!quote || timestamps.length === 0) return null;
-
-    const candles: Candle[] = [];
-    for (let i = 0; i < timestamps.length; i++) {
-      const o = quote.open?.[i];
-      const h = quote.high?.[i];
-      const l = quote.low?.[i];
-      const c = quote.close?.[i];
-      const v = quote.volume?.[i];
-      if (o == null || h == null || l == null || c == null) continue;
-      candles.push({
-        index: candles.length,
-        time: formatIstTime(timestamps[i]),
-        open: roundTick(o),
-        high: roundTick(h),
-        low: roundTick(l),
-        close: roundTick(c),
-        volume: Math.max(100, Math.round(v ?? 1000)),
-      });
-    }
-
-    if (candles.length === 0) return null;
-
-    const lastCandle = candles[candles.length - 1];
-    const prevClose = roundTick(
-      nseDirect?.prevClose ||
-        result.meta.chartPreviousClose ||
-        result.meta.previousClose ||
-        candles[0].open
-    );
-    const ltp = roundTick(
-      nseDirect?.ltp || result.meta.regularMarketPrice || lastCandle.close
-    );
-    const open = roundTick(nseDirect?.open || candles[0].open);
-    const dayHigh = roundTick(
-      nseDirect?.dayHigh ||
-        result.meta.regularMarketDayHigh ||
-        Math.max(...candles.map((c) => c.high))
-    );
-    const dayLow = roundTick(
-      nseDirect?.dayLow ||
-        result.meta.regularMarketDayLow ||
-        Math.min(...candles.map((c) => c.low))
-    );
-    const volume = Math.round(
-      nseDirect?.volume ||
-        result.meta.regularMarketVolume ||
-        candles.reduce((acc, c) => acc + c.volume, 0)
-    );
-    const pctChange =
-      nseDirect?.pctChange ??
-      (prevClose > 0 ? Number((((ltp - prevClose) / prevClose) * 100).toFixed(2)) : 0);
-
-    const regTime = result.meta.regularMarketTime || timestamps[timestamps.length - 1];
-    const sessionDate = formatIstDate(regTime);
-
-    return {
-      symbol,
-      ltp,
-      prevClose,
-      open,
-      dayHigh,
-      dayLow,
-      volume,
-      pctChange,
-      sessionDate,
-      candles,
-    };
+    const json = (await res.json()) as { data?: TvScanRow[] };
+    const row = json.data?.[0];
+    return row ? parseTvQuote(row) : null;
   } catch {
     return null;
   } finally {
@@ -250,36 +340,217 @@ async function fetchNseIntradaySymbol(
   }
 }
 
-async function fetchAllNseStocks(): Promise<MarketFeedResponse> {
-  const schedule = getIstMarketSchedule();
-  const nseDirectMap = await tryFetchDirectNsePortal();
-
-  const symbols = FNO_UNIVERSE.map((s) => s.symbol);
-  const stocks: LiveStockQuote[] = [];
-  const batchSize = 18;
-
-  for (let i = 0; i < symbols.length; i += batchSize) {
-    const chunk = symbols.slice(i, i + batchSize);
-    const settled = await Promise.all(
-      chunk.map((sym) => fetchNseIntradaySymbol(sym, nseDirectMap.get(sym)))
-    );
-    for (const item of settled) {
-      if (item) stocks.push(item);
-    }
+async function fetchSymbol5mCandles(symbol: string): Promise<CandleCacheEntry | null> {
+  if (!SYMBOL_REGEX.test(symbol)) return null;
+  const existing = candleCache.get(symbol);
+  if (existing?.inFlight) {
+    await existing.inFlight;
+    return candleCache.get(symbol) || null;
   }
 
-  // Merge any previous cached symbol if a single transient call dropped
-  if (cache.payload && stocks.length < symbols.length) {
-    const got = new Set(stocks.map((s) => s.symbol));
-    for (const prev of cache.payload.stocks) {
-      if (!got.has(prev.symbol)) {
-        stocks.push(prev);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  const run = (async () => {
+    try {
+      const encoded = encodeURIComponent(`${symbol}.NS`);
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encoded}?range=1d&interval=5m`;
+      const res = await fetch(url, {
+        headers: BROWSER_HEADERS,
+        signal: controller.signal,
+      });
+      if (!res.ok) return;
+
+      const data = (await res.json()) as {
+        chart?: {
+          result?: Array<{
+            meta?: {
+              chartPreviousClose?: number;
+              previousClose?: number;
+              regularMarketTime?: number;
+            };
+            timestamp?: number[];
+            indicators?: {
+              quote?: Array<{
+                open?: Array<number | null>;
+                high?: Array<number | null>;
+                low?: Array<number | null>;
+                close?: Array<number | null>;
+                volume?: Array<number | null>;
+              }>;
+            };
+          }>;
+        };
+      };
+
+      const result = data.chart?.result?.[0];
+      if (!result || !result.meta) return;
+      const timestamps = result.timestamp || [];
+      const quote = result.indicators?.quote?.[0];
+      if (!quote || timestamps.length === 0) return;
+
+      const candles: Candle[] = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const o = quote.open?.[i];
+        const h = quote.high?.[i];
+        const l = quote.low?.[i];
+        const c = quote.close?.[i];
+        const v = quote.volume?.[i];
+        if (o == null || h == null || l == null || c == null) continue;
+        candles.push({
+          index: candles.length,
+          time: formatIstTime(timestamps[i]),
+          open: roundTick(o),
+          high: roundTick(h),
+          low: roundTick(l),
+          close: roundTick(c),
+          volume: Math.max(100, Math.round(v ?? 1000)),
+        });
       }
+
+      if (candles.length === 0) return;
+
+      const prevClose = roundTick(
+        result.meta.chartPreviousClose || result.meta.previousClose || candles[0].open
+      );
+      const regTime = result.meta.regularMarketTime || timestamps[timestamps.length - 1];
+      const sessionDate = formatIstDate(regTime);
+
+      candleCache.set(symbol, {
+        candles,
+        prevClose,
+        sessionDate,
+        fetchedAtMs: Date.now(),
+        inFlight: null,
+      });
+    } catch {
+      // Transient chart timeout — bridge candles keep UI responsive
+    } finally {
+      clearTimeout(timer);
+      const cur = candleCache.get(symbol);
+      if (cur) cur.inFlight = null;
     }
+  })();
+
+  if (existing) {
+    existing.inFlight = run;
+  } else {
+    candleCache.set(symbol, {
+      candles: [],
+      prevClose: 0,
+      sessionDate: '',
+      fetchedAtMs: 0,
+      inFlight: run,
+    });
   }
 
+  await run;
+  const updated = candleCache.get(symbol);
+  if (updated && updated.candles.length === 0) {
+    candleCache.delete(symbol);
+    return null;
+  }
+  return updated || null;
+}
+
+/**
+ * Non-blocking background updater that refreshes real 5m intraday candles
+ * for dynamically discovered symbols without slowing down 1-second quote polling.
+ */
+function scheduleBackgroundCandleSync(symbols: string[], isMarketLive: boolean) {
+  if (backgroundCandleQueueRunning || symbols.length === 0) return;
+
+  const candleTtlMs = isMarketLive ? 45_000 : 300_000;
+  const staleSymbols = symbols.filter((sym) => {
+    const entry = candleCache.get(sym);
+    if (!entry || entry.candles.length === 0) return true;
+    return Date.now() - entry.fetchedAtMs > candleTtlMs;
+  });
+
+  if (staleSymbols.length === 0) return;
+
+  backgroundCandleQueueRunning = true;
+  void (async () => {
+    try {
+      const batchSize = 15;
+      for (let i = 0; i < staleSymbols.length; i += batchSize) {
+        const chunk = staleSymbols.slice(i, i + batchSize);
+        await Promise.all(chunk.map((sym) => fetchSymbol5mCandles(sym)));
+      }
+    } finally {
+      backgroundCandleQueueRunning = false;
+    }
+  })();
+}
+
+function enrichQuoteWithCachedCandles(quote: LiveStockQuote): LiveStockQuote {
+  const cached = candleCache.get(quote.symbol);
+  if (cached && cached.candles.length >= 4) {
+    const candles = cached.candles.map((c) => ({ ...c }));
+    const last = candles[candles.length - 1];
+    last.close = quote.ltp;
+    last.high = Math.max(last.high, quote.ltp);
+    last.low = Math.min(last.low, quote.ltp);
+    return {
+      ...quote,
+      prevClose: quote.prevClose > 0 ? quote.prevClose : cached.prevClose,
+      sessionDate: cached.sessionDate || quote.sessionDate,
+      candles,
+      hasRealIntradayCandles: true,
+    };
+  }
+
+  return {
+    ...quote,
+    candles: buildLiveBridgeCandles(quote),
+    hasRealIntradayCandles: false,
+  };
+}
+
+async function fetchLiveMarketSnapshot(): Promise<MarketFeedResponse> {
+  const schedule = getIstMarketSchedule();
+
+  const [tvStocks, nseDirectMap] = await Promise.all([
+    fetchTradingViewIndiaStocks(96),
+    tryFetchDirectNsePortal(),
+  ]);
+
+  // Merge any direct NSE India portal data cleanly over matching symbols
+  const merged = tvStocks.map((q) => {
+    const direct = nseDirectMap.get(q.symbol);
+    if (!direct) return q;
+    const ltp = direct.ltp > 0 ? roundTick(direct.ltp) : q.ltp;
+    const prevClose = direct.prevClose > 0 ? roundTick(direct.prevClose) : q.prevClose;
+    return {
+      ...q,
+      ltp,
+      prevClose,
+      open: direct.open > 0 ? roundTick(direct.open) : q.open,
+      dayHigh: direct.dayHigh > 0 ? roundTick(direct.dayHigh) : q.dayHigh,
+      dayLow: direct.dayLow > 0 ? roundTick(direct.dayLow) : q.dayLow,
+      volume: direct.volume > 0 ? Math.round(direct.volume) : q.volume,
+      pctChange: Number.isFinite(direct.pctChange) ? direct.pctChange : q.pctChange,
+    };
+  });
+
+  // Fallback gracefully to cached live payload if a transient upstream blip returns 0
+  const baseQuotes =
+    merged.length > 0 ? merged : feedCache.payload?.stocks || [];
+
+  // Trigger non-blocking background 5m candle hydration for discovered symbols
+  scheduleBackgroundCandleSync(
+    baseQuotes.map((q) => q.symbol),
+    schedule.isMarketLive
+  );
+
+  const enrichedStocks = baseQuotes.map(enrichQuoteWithCachedCandles);
+  const sectorSet = new Set(enrichedStocks.map((s) => s.sector));
   const sessionDate =
-    stocks.find((s) => s.sessionDate)?.sessionDate || schedule.istDate;
+    enrichedStocks.find((s) => s.sessionDate)?.sessionDate || schedule.istDate;
+
+  const hasDirectNse = nseDirectMap.size > 0;
+  const sourcePortal = hasDirectNse
+    ? 'https://www.nseindia.in'
+    : 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/';
 
   return {
     marketState: schedule.status,
@@ -288,60 +559,67 @@ async function fetchAllNseStocks(): Promise<MarketFeedResponse> {
     istDate: schedule.istDate,
     istTime: schedule.istTime,
     sessionDate,
-    sourcePortal: 'https://www.nseindia.in',
+    sourcePortal,
     feedMode:
-      stocks.length > 0
+      enrichedStocks.length > 0
         ? schedule.isMarketLive
           ? 'NSE_LIVE'
           : 'NSE_LAST_SESSION'
         : 'LOCAL_SIM',
     fetchedAt: new Date().toISOString(),
-    stockCount: stocks.length,
-    stocks,
+    stockCount: enrichedStocks.length,
+    sectorCount: sectorSet.size,
+    stocks: enrichedStocks,
   };
 }
 
 async function getMarketFeed(forceRefresh = false): Promise<MarketFeedResponse> {
   const schedule = getIstMarketSchedule();
-  const ttlMs = schedule.isMarketLive ? 30_000 : 300_000;
-  const ageMs = Date.now() - cache.fetchedAtMs;
+  // Support 1-second auto-refresh when live or explicitly refreshed
+  const ttlMs = schedule.isMarketLive ? 900 : 4000;
+  const ageMs = Date.now() - feedCache.fetchedAtMs;
 
-  if (cache.payload && !forceRefresh && ageMs < ttlMs) {
+  if (feedCache.payload && !forceRefresh && ageMs < ttlMs) {
     return {
-      ...cache.payload,
+      ...feedCache.payload,
       marketState: schedule.status,
       statusLabel: schedule.statusLabel,
       istDate: schedule.istDate,
       istTime: schedule.istTime,
-      feedMode:
-        cache.payload.stocks.length > 0
-          ? schedule.isMarketLive
-            ? 'NSE_LIVE'
-            : 'NSE_LAST_SESSION'
-          : 'LOCAL_SIM',
+      // Re-attach latest background-hydrated 5m candles even on cached hits
+      stocks: feedCache.payload.stocks.map(enrichQuoteWithCachedCandles),
     };
   }
 
-  // Throttle manual force refreshes to at least 4s apart
-  if (forceRefresh && cache.payload && ageMs < 4000) {
-    return cache.payload;
+  // Coalesce rapid concurrent refreshes to avoid upstream stampede while supporting 1s ticks
+  if (forceRefresh && feedCache.payload && ageMs < 850) {
+    return {
+      ...feedCache.payload,
+      marketState: schedule.status,
+      statusLabel: schedule.statusLabel,
+      istDate: schedule.istDate,
+      istTime: schedule.istTime,
+      stocks: feedCache.payload.stocks.map(enrichQuoteWithCachedCandles),
+    };
   }
 
-  if (cache.inFlight) {
-    return cache.inFlight;
+  if (feedCache.inFlight) {
+    return feedCache.inFlight;
   }
 
-  cache.inFlight = fetchAllNseStocks()
+  feedCache.inFlight = fetchLiveMarketSnapshot()
     .then((payload) => {
-      cache.payload = payload;
-      cache.fetchedAtMs = Date.now();
+      if (payload.stockCount > 0) {
+        feedCache.payload = payload;
+        feedCache.fetchedAtMs = Date.now();
+      }
       return payload;
     })
     .finally(() => {
-      cache.inFlight = null;
+      feedCache.inFlight = null;
     });
 
-  return cache.inFlight;
+  return feedCache.inFlight;
 }
 
 async function startServer() {
@@ -363,9 +641,49 @@ async function startServer() {
     } catch (err) {
       const schedule = getIstMarketSchedule();
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to fetch NSE feed',
+        error: err instanceof Error ? err.message : 'Failed to fetch live market feed',
         marketState: schedule.status,
         istTime: schedule.istTime,
+      });
+    }
+  });
+
+  app.get('/api/nse/stock/:symbol', async (req: Request, res: Response) => {
+    try {
+      const rawSym = String(req.params.symbol || '').toUpperCase().trim();
+      if (!SYMBOL_REGEX.test(rawSym)) {
+        res.status(400).json({ error: 'Invalid stock symbol' });
+        return;
+      }
+
+      const schedule = getIstMarketSchedule();
+      const existing = candleCache.get(rawSym);
+      const candleStale =
+        !existing ||
+        existing.candles.length === 0 ||
+        Date.now() - existing.fetchedAtMs > (schedule.isMarketLive ? 15_000 : 180_000);
+
+      const [quote] = await Promise.all([
+        fetchSingleTvQuote(rawSym),
+        candleStale ? fetchSymbol5mCandles(rawSym) : Promise.resolve(existing),
+      ]);
+
+      const fallbackFromFeed = feedCache.payload?.stocks.find((s) => s.symbol === rawSym);
+      const base = quote || fallbackFromFeed;
+      if (!base) {
+        res.status(404).json({ error: 'Stock not found in live feed' });
+        return;
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        marketState: schedule.status,
+        istTime: schedule.istTime,
+        stock: enrichQuoteWithCachedCandles(base),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to fetch stock details',
       });
     }
   });
@@ -391,8 +709,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`OrderBlock server running on http://localhost:${port}`);
-    // Warm the NSE cache on startup so first page load is instant
+    console.log(`OrderBlock live market server running on http://localhost:${port}`);
     void getMarketFeed(false).catch(() => undefined);
   });
 }

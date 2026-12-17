@@ -18,6 +18,7 @@ interface TerminalBoardsProps {
   selectedSector: string;
   onSelectSector: (sector: string) => void;
   onSelectStock: (stock: StockSetup) => void;
+  isLoading?: boolean;
 }
 
 type SortMode = 'rank' | 'pct' | 'nearZ' | 'conviction';
@@ -249,8 +250,7 @@ const MiniTileChart: React.FC<{ stock: StockSetup }> = ({ stock }) => {
 };
 
 /**
- * Embedded Step-Zone Candlestick Chart for Liquidity Board Spotlight cards
- * (Matches the IREDA & FORTIS phone screen on order-block.com).
+ * Embedded Step-Zone Candlestick Chart for Liquidity Board Spotlight cards.
  */
 const LiquiditySpotlightChart: React.FC<{ stock: StockSetup }> = ({ stock }) => {
   const isBull = stock.orderBlock.side === 'bullish';
@@ -486,6 +486,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
   selectedSector,
   onSelectSector,
   onSelectStock,
+  isLoading = false,
 }) => {
   const [flowMode, setFlowMode] = useState<'combined' | 'flow'>('combined');
   const [boardView, setBoardView] = useState<'tiles' | 'table'>('tiles');
@@ -822,7 +823,12 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
   };
 
   const renderSectorLadder = () => (
-    <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+    <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06] max-h-[505px] overflow-y-auto">
+      {sectorFlow.length === 0 ? (
+        <div className="px-3 py-8 text-center text-[11px] text-slate-500 dark:text-slate-400">
+          {isLoading ? 'Loading live Indian sectors...' : 'No sector data'}
+        </div>
+      ) : null}
       {sectorFlow.map((sec) => {
         const isSelected = selectedSector === sec.sector;
         const isBull = sec.avgStrength >= 0;
@@ -884,7 +890,9 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
     if (!stock) {
       return (
         <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">
-          No {side} setup matches the active filter.
+          {isLoading
+            ? `Loading top ${side} NSE setup...`
+            : `No ${side} setup matches the active filter.`}
         </div>
       );
     }
@@ -1046,7 +1054,9 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
 
         {rows.length === 0 ? (
           <div className="py-12 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
-            No {side} stocks match the current filter.
+            {isLoading
+              ? `Loading live ${side} NSE stocks from TradingView & NSE India...`
+              : `No ${side} stocks match the current filter.`}
           </div>
         ) : (
           <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1189,7 +1199,9 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
         <div className="overflow-x-auto">
           {rows.length === 0 ? (
             <div className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
-              No {side} stocks match the current filter.
+              {isLoading
+                ? `Loading live ${side} NSE stocks...`
+                : `No ${side} stocks match the current filter.`}
             </div>
           ) : (
             <table className="w-full text-left border-collapse text-xs">
@@ -1335,7 +1347,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
             {flowMode === 'combined' && (
               <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-white/[0.08]">
                 <div className="px-3 py-2 border-b border-slate-200/70 dark:border-white/[0.06] flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <span>Sector Flow</span>
+                  <span>Sector Flow ({sectorFlow.length})</span>
                   {selectedSector !== 'ALL' ? (
                     <button
                       type="button"
@@ -1410,7 +1422,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <div>
             <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white">
-              Live Bullish & Bearish Order Block Boards — All NSE F&O Stocks ({bullishBoard.length + bearishBoard.length})
+              Live Bullish & Bearish Order Block Boards — All NSE India Stocks ({bullishBoard.length + bearishBoard.length})
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Every Bullish and Bearish stock displayed together with 5m Order Block zone, horizontal liquidity profile, and LTP tag · Click any card for full chart

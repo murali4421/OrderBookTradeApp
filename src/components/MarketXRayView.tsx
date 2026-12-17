@@ -71,8 +71,8 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
   // SVG Spectrum dimensions
   const SW = 920;
   const SH = 276;
-  const sPadL = 72;
-  const sPadR = 72;
+  const sPadL = 92;
+  const sPadR = 92;
   const sPlotW = SW - sPadL - sPadR;
   const zeroY = SH / 2 + 2;
   const dotStepY = Math.min(13, (zeroY - 36) / Math.max(1, maxSideStack));
@@ -107,10 +107,10 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4 mb-3">
           <div>
             <h1 className="text-base font-display font-bold text-slate-900 dark:text-white">
-              Market X-Ray — Whole-Market F&O Spectrum
+              Market X-Ray — Whole-Market India NSE Spectrum
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Every F&O stock stacked by intraday % move · Bullish above zero, Bearish below zero, Strongest ringed · Click any dot to open 5m OB chart
+              Every live NSE stock stacked by intraday % move · Bullish above zero, Bearish below zero, Strongest ringed · Click any dot to open 5m OB chart
             </p>
           </div>
 
@@ -172,19 +172,19 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
             />
 
             {/* Axis Labels cleanly placed in outer gutters */}
-            <text x={SW - 10} y={zeroY - 14} textAnchor="end" className="fill-emerald-500 text-[11px] font-display font-semibold">
+            <text x={SW - 10} y={zeroY - 16} textAnchor="end" className="fill-emerald-500 text-[11px] font-display font-semibold">
               Bullish ▲
             </text>
-            <text x={10} y={zeroY + 22} className="fill-rose-500 text-[11px] font-display font-semibold">
+            <text x={10} y={zeroY + 26} className="fill-rose-500 text-[11px] font-display font-semibold">
               ▼ Bearish
             </text>
             <text x={SW / 2} y={SH - 6} textAnchor="middle" className="fill-slate-400 text-[10px] font-mono">
               Choppy (0%)
             </text>
-            <text x={sPadL - 10} y={zeroY + 3} textAnchor="end" className="fill-slate-400 text-[9px] font-mono">
+            <text x={sPadL - 12} y={zeroY + 3} textAnchor="end" className="fill-slate-400 text-[9px] font-mono">
               -4%
             </text>
-            <text x={SW - sPadR + 10} y={zeroY + 3} textAnchor="start" className="fill-slate-400 text-[9px] font-mono">
+            <text x={SW - sPadR + 12} y={zeroY + 3} textAnchor="start" className="fill-slate-400 text-[9px] font-mono">
               +4%
             </text>
 
@@ -273,7 +273,7 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
             )}
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/70 max-h-[420px] overflow-y-auto">
             {computedSectorFlow.map((sec) => {
               const isSelected = sectorFilter === sec.sector;
               const isBull = sec.avgStrength >= 0;

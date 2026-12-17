@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_JOURNAL_ENTRIES,
-  FNO_UNIVERSE,
   TOTAL_SESSION_CANDLES,
   buildMarketSnapshot,
 } from './data/fnoUniverse';
@@ -38,16 +37,19 @@ export default function App() {
     return 'dark';
   });
 
-  // Live NSE Market Feed & IST Market Hours (09:15 AM - 04:30 PM IST)
+  // Live NSE / TradingView India Market Feed & IST Market Hours (09:15 AM - 04:30 PM IST)
   const [schedule, setSchedule] = useState(() => getIstMarketSchedule());
   const [liveFeed, setLiveFeed] = useState<MarketFeedResponse | null>(null);
-  const [isFetchingFeed, setIsFetchingFeed] = useState(true);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isManualSyncing, setIsManualSyncing] = useState(false);
   const [lastSyncedLabel, setLastSyncedLabel] = useState('--:--:-- IST');
+
+  const fetchInFlightRef = useRef(false);
+  const stockFetchInFlightRef = useRef(false);
 
   // Market terminal state
   const [candleCount, setCandleCount] = useState(TOTAL_SESSION_CANDLES);
   const userScrubbedRef = useRef(false);
-  const [tickStep, setTickStep] = useState(0);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSector, setSelectedSector] = useState('ALL');
@@ -99,54 +101,105 @@ export default function App() {
     }
   }, [journalEntries]);
 
-  // Keep IST market schedule clock current (every 5s)
+  // Keep IST market schedule clock ticking every 1 second
   useEffect(() => {
     const id = window.setInterval(() => {
       setSchedule(getIstMarketSchedule());
-    }, 5000);
+    }, 1000);
     return () => window.clearInterval(id);
   }, []);
 
-  const fetchNseMarket = useCallback(async (force = false) => {
-    setIsFetchingFeed(true);
-    try {
-      const url = force ? '/api/nse/market?refresh=1' : '/api/nse/market';
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as MarketFeedResponse;
-      if (data && Array.isArray(data.stocks) && data.stocks.length > 0) {
-        setLiveFeed(data);
-        const maxLen = Math.max(
-          ...data.stocks.map((s) => s.candles?.length || 0),
-          12
-        );
-        if (!userScrubbedRef.current) {
-          setCandleCount(maxLen);
+  const fetchLiveMarket = useCallback(
+    async (options: { force?: boolean; manual?: boolean } = {}) => {
+      if (fetchInFlightRef.current) return;
+      fetchInFlightRef.current = true;
+      if (options.manual) setIsManualSyncing(true);
+
+      try {
+        const url = options.force
+          ? '/api/nse/market?refresh=1'
+          : '/api/nse/market';
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as MarketFeedResponse;
+        if (data && Array.isArray(data.stocks) && data.stocks.length > 0) {
+          setLiveFeed(data);
+          const maxLen = Math.max(
+            ...data.stocks.map((s) => s.candles?.length || 0),
+            12
+          );
+          if (!userScrubbedRef.current) {
+            setCandleCount(maxLen);
+          }
+          setLastSyncedLabel(`${getIstMarketSchedule().istTime} IST`);
         }
-        setLastSyncedLabel(`${getIstMarketSchedule().istTime} IST`);
+      } catch {
+        // Keep last valid live snapshot on transient network hiccup
+      } finally {
+        fetchInFlightRef.current = false;
+        setIsInitialLoading(false);
+        if (options.manual) setIsManualSyncing(false);
       }
+    },
+    []
+  );
+
+  // Fetch single selected stock live details + full 5m intraday candles
+  const fetchSelectedStockDetails = useCallback(async (symbol: string) => {
+    if (stockFetchInFlightRef.current) return;
+    stockFetchInFlightRef.current = true;
+    try {
+      const res = await fetch(`/api/nse/stock/${encodeURIComponent(symbol)}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { stock?: LiveStockQuote };
+      const freshStock = data.stock;
+      if (!freshStock) return;
+
+      setLiveFeed((prev) => {
+        if (!prev) return prev;
+        const exists = prev.stocks.some((s) => s.symbol === freshStock.symbol);
+        const updatedStocks = exists
+          ? prev.stocks.map((s) =>
+              s.symbol === freshStock.symbol ? freshStock : s
+            )
+          : [freshStock, ...prev.stocks];
+        return {
+          ...prev,
+          stocks: updatedStocks,
+        };
+      });
     } catch {
-      // Fallback cache mode remains active seamlessly if offline/static deploy
-      setLastSyncedLabel(`${getIstMarketSchedule().istTime} IST`);
+      // ignore transient single-stock fetch failure
     } finally {
-      setIsFetchingFeed(false);
+      stockFetchInFlightRef.current = false;
     }
   }, []);
 
-  // Initial load of live/last-session NSE data
+  // Initial load of live/last-session NSE India & TradingView data
   useEffect(() => {
-    void fetchNseMarket(false);
-  }, [fetchNseMarket]);
+    void fetchLiveMarket({ force: false, manual: false });
+  }, [fetchLiveMarket]);
 
-  // Auto-refresh polling: 30s when market is LIVE (09:15-16:30 IST), 180s when OFF
+  // Auto-refresh every 1 second (1000ms) for both stock list and active stock details
   useEffect(() => {
     if (!autoRefresh) return;
-    const intervalMs = schedule.isMarketLive ? 30_000 : 180_000;
     const timer = window.setInterval(() => {
-      void fetchNseMarket(schedule.isMarketLive);
-    }, intervalMs);
+      void fetchLiveMarket({ force: true, manual: false });
+      if (selectedSymbol) {
+        void fetchSelectedStockDetails(selectedSymbol);
+      }
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, schedule.isMarketLive, fetchNseMarket]);
+  }, [autoRefresh, selectedSymbol, fetchLiveMarket, fetchSelectedStockDetails]);
+
+  // Immediate refresh whenever user clicks a stock to inspect its live details & 5m OB chart
+  useEffect(() => {
+    if (selectedSymbol) {
+      void fetchSelectedStockDetails(selectedSymbol);
+    }
+  }, [selectedSymbol, fetchSelectedStockDetails]);
 
   const liveQuotesMap = useMemo(() => {
     if (!liveFeed?.stocks?.length) return null;
@@ -166,13 +219,17 @@ export default function App() {
   }, [liveFeed]);
 
   const snapshot = useMemo(
-    () => buildMarketSnapshot(candleCount, tickStep, liveQuotesMap),
-    [candleCount, tickStep, liveQuotesMap]
+    () => buildMarketSnapshot(candleCount, 0, liveQuotesMap),
+    [candleCount, liveQuotesMap]
   );
 
+  // Dynamically derived from live Indian sectors (zero hardcoded sector/symbol lists)
   const sectors = useMemo(
-    () => Array.from(new Set(FNO_UNIVERSE.map((s) => s.sector))).sort(),
-    []
+    () =>
+      Array.from(new Set(snapshot.allStocks.map((s) => s.sector))).sort((a, b) =>
+        a.localeCompare(b)
+      ),
+    [snapshot.allStocks]
   );
 
   const filterList = (list: StockSetup[]) => {
@@ -184,7 +241,8 @@ export default function App() {
         q &&
         !s.symbol.toLowerCase().includes(q) &&
         !s.name.toLowerCase().includes(q) &&
-        !s.sector.toLowerCase().includes(q)
+        !s.sector.toLowerCase().includes(q) &&
+        !(s.industry || '').toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -220,8 +278,10 @@ export default function App() {
   };
 
   const handleManualRefresh = () => {
-    setTickStep((t) => t + 1);
-    void fetchNseMarket(true);
+    void fetchLiveMarket({ force: true, manual: true });
+    if (selectedSymbol) {
+      void fetchSelectedStockDetails(selectedSymbol);
+    }
   };
 
   const handleOpenNewTrade = () => {
@@ -302,8 +362,9 @@ export default function App() {
               marketState={schedule.status}
               istTime={schedule.istTime}
               sessionDate={liveFeed?.sessionDate || schedule.istDate}
+              sourcePortal={liveFeed?.sourcePortal || ''}
               feedMode={liveFeed?.feedMode || 'LOCAL_SIM'}
-              isFetchingFeed={isFetchingFeed}
+              isFetchingFeed={isInitialLoading || isManualSyncing}
               lastSyncedLabel={lastSyncedLabel}
             />
 
@@ -315,6 +376,7 @@ export default function App() {
               selectedSector={selectedSector}
               onSelectSector={setSelectedSector}
               onSelectStock={(s) => setSelectedSymbol(s.symbol)}
+              isLoading={isInitialLoading && snapshot.allStocks.length === 0}
             />
           </>
         )}
@@ -343,7 +405,7 @@ export default function App() {
       <footer className="border-t border-slate-200 dark:border-white/[0.08] py-3 px-4 sm:px-6 text-[11px] text-slate-500 dark:text-slate-400">
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>
-            OrderBlock Terminal · NSE F&O Order Block & Liquidity Analytics (nseindia.in)
+            OrderBlock Terminal · Live NSE India Market Flow & Order Block Analytics (nseindia.in · tradingview.com)
           </span>
           <span>
             Market analytics software for educational and process analysis only; not SEBI-registered investment advice.
@@ -359,6 +421,7 @@ export default function App() {
 
       <LogTradeModal
         isOpen={isTradeModalOpen}
+        availableStocks={snapshot.allStocks}
         initialDraft={tradeDraft}
         onClose={() => setIsTradeModalOpen(false)}
         onSave={handleSaveTrade}

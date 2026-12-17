@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { FNO_UNIVERSE } from '../data/fnoUniverse';
 import { getIstMarketSchedule } from '../data/marketSchedule';
-import { JournalEntry } from '../types/market';
+import { JournalEntry, StockSetup } from '../types/market';
 
 interface LogTradeModalProps {
   isOpen: boolean;
+  availableStocks: StockSetup[];
   initialDraft?: Partial<JournalEntry> | null;
   onClose: () => void;
   onSave: (entry: Omit<JournalEntry, 'id' | 'createdAt'>) => void;
@@ -13,6 +13,7 @@ interface LogTradeModalProps {
 
 export const LogTradeModal: React.FC<LogTradeModalProps> = ({
   isOpen,
+  availableStocks,
   initialDraft,
   onClose,
   onSave,
@@ -20,11 +21,11 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
   const today = getIstMarketSchedule().istDate;
   const [fromDate, setFromDate] = useState(today);
   const [toDate, setToDate] = useState(today);
-  const [symbol, setSymbol] = useState('LUPIN');
+  const [symbol, setSymbol] = useState('');
   const [side, setSide] = useState<'LONG' | 'SHORT'>('LONG');
-  const [qty, setQty] = useState(425);
-  const [entryPrice, setEntryPrice] = useState(2174);
-  const [exitPrice, setExitPrice] = useState(2202);
+  const [qty, setQty] = useState(1);
+  const [entryPrice, setEntryPrice] = useState(0);
+  const [exitPrice, setExitPrice] = useState(0);
   const [zLevel, setZLevel] = useState<string>('');
   const [stopLevel, setStopLevel] = useState<string>('');
   const [setupTag, setSetupTag] = useState('Bullish PICK · 5m OB');
@@ -33,21 +34,57 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    const defaultStock =
+      (initialDraft?.symbol &&
+        availableStocks.find((s) => s.symbol === initialDraft.symbol)) ||
+      availableStocks[0] ||
+      null;
+
     setFromDate(initialDraft?.fromDate || today);
     setToDate(initialDraft?.toDate || today);
-    setSymbol(initialDraft?.symbol || 'LUPIN');
-    setSide(initialDraft?.side || 'LONG');
-    setQty(initialDraft?.qty || 425);
-    setEntryPrice(initialDraft?.entryPrice || 2174);
-    setExitPrice(initialDraft?.exitPrice || 2202);
-    setZLevel(initialDraft?.zLevel ? String(initialDraft.zLevel) : '');
-    setStopLevel(initialDraft?.stopLevel ? String(initialDraft.stopLevel) : '');
+    setSymbol(initialDraft?.symbol || defaultStock?.symbol || '');
+    setSide(
+      initialDraft?.side ||
+        (defaultStock?.side === 'bearish' ? 'SHORT' : 'LONG')
+    );
+    setQty(initialDraft?.qty || defaultStock?.lotSize || 1);
+    setEntryPrice(
+      initialDraft?.entryPrice ?? defaultStock?.orderBlock.zLevel ?? 0
+    );
+    setExitPrice(initialDraft?.exitPrice ?? defaultStock?.ltp ?? 0);
+    setZLevel(
+      initialDraft?.zLevel
+        ? String(initialDraft.zLevel)
+        : defaultStock
+        ? String(defaultStock.orderBlock.zLevel)
+        : ''
+    );
+    setStopLevel(
+      initialDraft?.stopLevel
+        ? String(initialDraft.stopLevel)
+        : defaultStock
+        ? String(defaultStock.orderBlock.invalidationLevel)
+        : ''
+    );
     setSetupTag(initialDraft?.setupTag || 'Bullish PICK · 5m OB');
     setFollowedRules(initialDraft?.followedRules ?? true);
     setNotes(initialDraft?.notes || '');
-  }, [isOpen, initialDraft, today]);
+  }, [isOpen, initialDraft, today, availableStocks]);
 
   if (!isOpen) return null;
+
+  const handleSelectSymbolChange = (nextSymbol: string) => {
+    setSymbol(nextSymbol);
+    const match = availableStocks.find((s) => s.symbol === nextSymbol);
+    if (match && !initialDraft) {
+      setSide(match.side === 'bearish' ? 'SHORT' : 'LONG');
+      setQty(match.lotSize);
+      setEntryPrice(match.orderBlock.zLevel);
+      setExitPrice(match.ltp);
+      setZLevel(String(match.orderBlock.zLevel));
+      setStopLevel(String(match.orderBlock.invalidationLevel));
+    }
+  };
 
   const pnl =
     side === 'LONG'
@@ -56,10 +93,12 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedSymbol = symbol.trim().toUpperCase();
+    if (!cleanedSymbol) return;
     onSave({
       fromDate,
       toDate: toDate < fromDate ? fromDate : toDate,
-      symbol: symbol.trim().toUpperCase(),
+      symbol: cleanedSymbol,
       side,
       qty: Math.max(1, Number(qty)),
       entryPrice: Number(entryPrice),
@@ -85,7 +124,7 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div>
             <h2 className="text-base font-display font-bold text-slate-900 dark:text-white">
-              Log F&O Trade
+              Log NSE Trade
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Record intraday or multi-day Order Block setups
@@ -133,17 +172,29 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
               <label className="block text-slate-500 dark:text-slate-400 mb-1">
                 Symbol
               </label>
-              <select
-                value={symbol}
-                onChange={(e) => setSymbol(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#070B10] border border-slate-200 dark:border-slate-800 font-semibold text-slate-900 dark:text-white"
-              >
-                {FNO_UNIVERSE.map((s) => (
-                  <option key={s.symbol} value={s.symbol}>
-                    {s.symbol}
-                  </option>
-                ))}
-              </select>
+              {availableStocks.length > 0 ? (
+                <select
+                  value={symbol}
+                  onChange={(e) => handleSelectSymbolChange(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#070B10] border border-slate-200 dark:border-slate-800 font-semibold text-slate-900 dark:text-white"
+                >
+                  {availableStocks.map((s) => (
+                    <option key={s.symbol} value={s.symbol}>
+                      {s.symbol}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={symbol}
+                  onChange={(e) => setSymbol(e.target.value.toUpperCase())}
+                  placeholder="NSE Symbol"
+                  required
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#070B10] border border-slate-200 dark:border-slate-800 font-semibold text-slate-900 dark:text-white uppercase"
+                />
+              )}
             </div>
             <div>
               <label className="block text-slate-500 dark:text-slate-400 mb-1">

@@ -1,18 +1,92 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FNO_UNIVERSE,
   TOTAL_SESSION_CANDLES,
+  buildLiveBridgeCandles,
   buildMarketSnapshot,
   buildSpectrumStacks,
 } from './fnoUniverse';
 import { LiveStockQuote } from '../types/market';
 
-test('buildMarketSnapshot generates complete ranked boards and telemetry', () => {
-  const snap = buildMarketSnapshot(60, 0);
-  assert.equal(snap.allStocks.length, FNO_UNIVERSE.length);
-  assert.ok(snap.bullishBoard.length >= 10, 'Expected at least 10 bullish setups');
-  assert.ok(snap.bearishBoard.length >= 10, 'Expected at least 10 bearish setups');
+function makeDynamicQuotes(): LiveStockQuote[] {
+  const sectors = [
+    'Finance',
+    'Technology Services',
+    'Health Technology',
+    'Producer Manufacturing',
+    'Retail Trade',
+  ];
+
+  const quotes: LiveStockQuote[] = [];
+  for (let i = 0; i < 20; i++) {
+    const isBull = i < 10;
+    const base = 500 + i * 75;
+    const pctChange = isBull ? 3.8 - i * 0.28 : -(3.6 - (i - 10) * 0.26);
+    const prevClose = base;
+    const ltp = Number((prevClose * (1 + pctChange / 100)).toFixed(2));
+    const open = Number((prevClose * (1 + (isBull ? 0.002 : -0.002))).toFixed(2));
+    const dayHigh = Math.max(open, ltp, prevClose) * 1.004;
+    const dayLow = Math.min(open, ltp, prevClose) * 0.996;
+    const sector = sectors[i % sectors.length];
+
+    const candles = Array.from({ length: TOTAL_SESSION_CANDLES }, (_, cIdx) => {
+      const t = (cIdx + 1) / TOTAL_SESSION_CANDLES;
+      const close = open + (ltp - open) * t;
+      return {
+        index: cIdx,
+        time: `09:${String(15 + (cIdx % 9) * 5).padStart(2, '0')}`,
+        open: Number((close - (isBull ? 0.4 : -0.4)).toFixed(2)),
+        high: Number((close + 0.8).toFixed(2)),
+        low: Number((close - 0.8).toFixed(2)),
+        close: Number(close.toFixed(2)),
+        volume: 25000 + cIdx * 500,
+      };
+    });
+
+    quotes.push({
+      symbol: `SYM${String(i + 1).padStart(2, '0')}`,
+      name: `Dynamic Test Corp ${i + 1}`,
+      sector,
+      industry: `${sector} Industry`,
+      ltp,
+      prevClose,
+      open,
+      dayHigh,
+      dayLow,
+      volume: 1500000 + i * 40000,
+      pctChange: Number(pctChange.toFixed(2)),
+      atr: base * 0.015,
+      vwap: Number(((open + ltp) / 2).toFixed(2)),
+      relativeVolume: 1.4,
+      valueTraded: ltp * (1500000 + i * 40000),
+      marketCap: 25000 * 1e7,
+      techRating: isBull ? 0.65 : -0.65,
+      high52W: ltp * 1.18,
+      low52W: ltp * 0.72,
+      candles,
+      hasRealIntradayCandles: true,
+    });
+  }
+
+  return quotes;
+}
+
+test('buildMarketSnapshot returns empty boards gracefully when live quotes list is empty', () => {
+  const snap = buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, []);
+  assert.equal(snap.allStocks.length, 0);
+  assert.equal(snap.bullishBoard.length, 0);
+  assert.equal(snap.bearishBoard.length, 0);
+  assert.equal(snap.sectorFlow.length, 0);
+});
+
+test('buildMarketSnapshot dynamically builds ranked boards and sectors without hardcoded stocks', () => {
+  const quotes = makeDynamicQuotes();
+  const snap = buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, quotes);
+
+  assert.equal(snap.allStocks.length, quotes.length);
+  assert.equal(snap.bullishBoard.length, 10);
+  assert.equal(snap.bearishBoard.length, 10);
+  assert.equal(snap.sectorFlow.length, 5);
 
   for (let i = 1; i < snap.bullishBoard.length; i++) {
     assert.ok(
@@ -32,8 +106,10 @@ test('buildMarketSnapshot generates complete ranked boards and telemetry', () =>
   assert.equal(snap.bearishBoard[0].boardRank, 1);
 });
 
-test('OrderBlock zones, stepZones, conviction, and PICK rules are valid', () => {
-  const snap = buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0);
+test('OrderBlock zones, stepZones, conviction, real VWAP/ATR, and PICK sector caps are valid', () => {
+  const quotes = makeDynamicQuotes();
+  const snap = buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, quotes);
+
   const bullPicks = snap.bullishBoard.filter((s) => s.ruleStatus === 'PICK');
   const bearPicks = snap.bearishBoard.filter((s) => s.ruleStatus === 'PICK');
 
@@ -42,7 +118,6 @@ test('OrderBlock zones, stepZones, conviction, and PICK rules are valid', () => 
 
   const bullSectors: Record<string, number> = {};
   for (const p of bullPicks) {
-    assert.equal(p.eventRisk, undefined, 'PICK must not have eventRisk');
     bullSectors[p.sector] = (bullSectors[p.sector] || 0) + 1;
     assert.ok(bullSectors[p.sector] <= 2, 'Sector cap exceeded on bullish board');
   }
@@ -54,57 +129,33 @@ test('OrderBlock zones, stepZones, conviction, and PICK rules are valid', () => 
     assert.ok(s.orderBlock.obLow <= s.orderBlock.obHigh);
     assert.ok(s.orderBlock.riskPerShare > 0);
     assert.ok(s.orderBlock.rrRatio >= 1.4);
-    assert.ok(s.orderBlock.stepZones.length === 3);
-    assert.ok(s.conviction >= 50 && s.conviction <= 99);
+    assert.equal(s.orderBlock.stepZones.length, 3);
+    assert.ok(s.conviction >= 54 && s.conviction <= 99);
     assert.ok(s.convictionDots >= 1 && s.convictionDots <= 5);
   }
 });
 
-test('buildMarketSnapshot ingests live NSE quotes and preserves real LTP/prevClose', () => {
-  const candles = Array.from({ length: 20 }, (_, idx) => {
-    const base = 1000 + idx * 1.5;
-    return {
-      index: idx,
-      time: `09:${String(15 + idx * 5).padStart(2, '0')}`,
-      open: base - 0.5,
-      high: base + 1.2,
-      low: base - 1.0,
-      close: base,
-      volume: 25000,
-    };
-  });
-
-  const liveMap: Record<string, LiveStockQuote> = {
-    LUPIN: {
-      symbol: 'LUPIN',
-      ltp: 2202.1,
-      prevClose: 2151,
-      open: 2155,
-      dayHigh: 2210,
-      dayLow: 2150,
-      volume: 1200000,
-      pctChange: 2.38,
-      candles: candles.map((c) => ({
-        ...c,
-        open: c.open + 1155,
-        high: c.high + 1155,
-        low: c.low + 1155,
-        close: c.close + 1155,
-      })),
+test('buildLiveBridgeCandles bounds candles cleanly within live Open/High/Low/LTP', () => {
+  const bridge = buildLiveBridgeCandles(
+    {
+      symbol: 'DYN01',
+      open: 1000,
+      dayHigh: 1030,
+      dayLow: 990,
+      ltp: 1025,
+      volume: 480000,
     },
-  };
-
-  const snap = buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, liveMap);
-  const lupin = snap.allStocks.find((s) => s.symbol === 'LUPIN');
-  assert.ok(lupin);
-  assert.equal(lupin.ltp, 2202.1);
-  assert.equal(lupin.prevClose, 2151);
-  assert.equal(lupin.side, 'bullish');
-  assert.equal(lupin.isLiveFeed, true);
+    32
+  );
+  assert.equal(bridge.length, 32);
+  for (const c of bridge) {
+    assert.ok(c.low >= 989.5 && c.high <= 1030.5);
+    assert.ok(c.high >= c.low);
+  }
 });
 
 test('buildSpectrumStacks assigns every stock a valid bucket and marks strongest extremes', () => {
-  const snap = buildMarketSnapshot(60, 0);
+  const snap = buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, makeDynamicQuotes());
   const dots = buildSpectrumStacks(snap.allStocks);
   assert.equal(dots.length, snap.allStocks.length);
   const strongestCount = dots.filter((d) => d.isStrongest).length;

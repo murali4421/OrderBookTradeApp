@@ -17,6 +17,22 @@ const formatPrice = (val: number) =>
 const getMonogram = (symbol: string) =>
   symbol.replace(/[^A-Z]/g, '').slice(0, 2) || symbol.slice(0, 2);
 
+const formatCrores = (val?: number) => {
+  if (!val || !Number.isFinite(val)) return '—';
+  const cr = val / 1e7;
+  if (cr >= 1000) return `₹${Math.round(cr).toLocaleString('en-IN')} Cr`;
+  return `₹${cr.toFixed(1)} Cr`;
+};
+
+const getTechRatingLabel = (score?: number) => {
+  if (typeof score !== 'number' || !Number.isFinite(score)) return 'Neutral';
+  if (score >= 0.5) return 'Strong Buy';
+  if (score >= 0.1) return 'Buy';
+  if (score <= -0.5) return 'Strong Sell';
+  if (score <= -0.1) return 'Sell';
+  return 'Neutral';
+};
+
 export const StockPopupModal: React.FC<StockPopupModalProps> = ({
   stock,
   onClose,
@@ -696,7 +712,7 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
 
                 {/* X-Axis Timestamps */}
                 {candles
-                  .filter((_, idx) => idx % 12 === 0 || idx === n - 1)
+                  .filter((_, idx) => (idx % 12 === 0 && n - 1 - idx >= 6) || idx === n - 1)
                   .map((c) => (
                     <text
                       key={`t-${c.index}`}
@@ -827,6 +843,68 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
                   {invLabel} ₹{formatPrice(ob.invalidationLevel)}
                 </span>
                 .
+              </div>
+
+              {/* Live NSE & TradingView Fundamentals */}
+              <div className="space-y-1.5 text-[11px] font-mono tabular-nums bg-slate-50 dark:bg-[#070B10] rounded-lg p-3 border border-slate-200/80 dark:border-slate-800">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold mb-1">
+                  Live Market Details
+                </div>
+                {stock.industry && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400">Industry</span>
+                    <span className="text-slate-900 dark:text-slate-100 truncate max-w-[190px] text-right">
+                      {stock.industry}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">Day Range</span>
+                  <span className="text-slate-900 dark:text-slate-100">
+                    ₹{formatPrice(stock.dayLow)} – ₹{formatPrice(stock.dayHigh)}
+                  </span>
+                </div>
+                {stock.low52W && stock.high52W && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">52W Range</span>
+                    <span className="text-slate-900 dark:text-slate-100">
+                      ₹{formatPrice(stock.low52W)} – ₹{formatPrice(stock.high52W)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">Vol / RVOL</span>
+                  <span className="text-slate-900 dark:text-slate-100">
+                    {(stock.volume / 1e5).toFixed(1)}L
+                    {stock.relativeVolume ? ` · ${stock.relativeVolume.toFixed(2)}x` : ''}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">Turnover</span>
+                  <span className="text-slate-900 dark:text-slate-100">
+                    {formatCrores(stock.valueTraded)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">Market Cap</span>
+                  <span className="text-slate-900 dark:text-slate-100">
+                    {formatCrores(stock.marketCap)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">Tech Rating</span>
+                  <span
+                    className={`font-semibold ${
+                      (stock.techRating ?? 0) >= 0.1
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : (stock.techRating ?? 0) <= -0.1
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {getTechRatingLabel(stock.techRating)}
+                  </span>
+                </div>
               </div>
             </div>
 

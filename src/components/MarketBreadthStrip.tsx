@@ -38,6 +38,7 @@ interface MarketBreadthStripProps {
   marketState: 'LIVE' | 'OFF';
   istTime: string;
   sessionDate: string;
+  sourcePortal?: string;
   feedMode: 'NSE_LIVE' | 'NSE_LAST_SESSION' | 'LOCAL_SIM';
   isFetchingFeed: boolean;
   lastSyncedLabel: string;
@@ -66,6 +67,7 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
   marketState,
   istTime,
   sessionDate,
+  sourcePortal,
   feedMode,
   isFetchingFeed,
   lastSyncedLabel,
@@ -132,13 +134,17 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
                   : 'MARKET OFF · NSE LAST SESSION'}
               </span>
             </span>
-            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+            <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
               ·
             </span>
             <span className="text-slate-600 dark:text-slate-300 font-mono tabular-nums">
-              NSE India ({feedMode === 'LOCAL_SIM' ? 'Fallback Cache' : 'nseindia.in'})
+              {sourcePortal?.includes('nseindia')
+                ? 'nseindia.in + tradingview.com'
+                : feedMode === 'LOCAL_SIM' && allStocks.length === 0
+                ? 'Connecting live NSE feed...'
+                : 'tradingview.com · nseindia.in'}
             </span>
-            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+            <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
               ·
             </span>
             <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums">
@@ -153,7 +159,7 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
             </span>
             <span className="hidden sm:inline text-slate-300 dark:text-slate-700">|</span>
             <span className="hidden sm:inline">
-              {isFetchingFeed ? 'Syncing NSE...' : `Synced ${lastSyncedLabel}`}
+              {isFetchingFeed ? 'Syncing NSE...' : `1s Sync · ${lastSyncedLabel}`}
             </span>
           </div>
         </div>
@@ -231,7 +237,7 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
               <span className="text-slate-500 dark:text-slate-400 font-medium truncate">
-                Whole-Market F&O Spectrum ({allStocks.length} stocks · {neutralCount} choppy)
+                Whole-Market India NSE Spectrum ({allStocks.length} stocks · {sectors.length} sectors · {neutralCount} choppy)
               </span>
               <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0">
                 {hoveredDot
@@ -432,7 +438,7 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
                     : 'bg-slate-50 dark:bg-[#05080D] border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-slate-400'
                 }`}
               >
-                {autoRefresh ? 'Auto Sync On' : 'Auto Sync Off'}
+                {autoRefresh ? '1s Live Sync On' : '1s Sync Off'}
               </button>
               <button
                 type="button"
