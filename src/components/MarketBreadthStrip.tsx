@@ -131,7 +131,7 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
               >
                 {isLive
                   ? 'MARKET LIVE · 09:15–16:30 IST'
-                  : 'MARKET OFF · NSE LAST SESSION'}
+                  : 'MARKET CLOSED · CLOSING DATA'}
               </span>
             </span>
             <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
@@ -141,14 +141,16 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
               {sourcePortal?.includes('nseindia')
                 ? 'nseindia.in + tradingview.com'
                 : feedMode === 'LOCAL_SIM' && allStocks.length === 0
-                ? 'Connecting live NSE feed...'
+                ? isLive
+                  ? 'Awaiting today live NSE feed...'
+                  : 'Connecting NSE closing feed...'
                 : 'tradingview.com · nseindia.in'}
             </span>
             <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
               ·
             </span>
             <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              Session {sessionDate}
+              {isLive ? `Live Session ${sessionDate}` : `Close Session ${sessionDate}`}
             </span>
           </div>
 
@@ -242,7 +244,7 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
               <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0">
                 {hoveredDot
                   ? `${hoveredDot.symbol} ₹${hoveredDot.ltp.toFixed(1)} · ${hoveredDot.pctChange >= 0 ? '+' : ''}${hoveredDot.pctChange.toFixed(2)}%`
-                  : `09:15 → ${sessionTime} IST`}
+                  : `09:15 → ${sessionTime} IST${isLive ? '' : ' (Close)'}`}
               </span>
             </div>
 
@@ -438,7 +440,11 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
                     : 'bg-slate-50 dark:bg-[#05080D] border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-slate-400'
                 }`}
               >
-                {autoRefresh ? '1s Live Sync On' : '1s Sync Off'}
+                {autoRefresh
+                  ? isLive
+                    ? '1s Live Sync On'
+                    : '1s Sync On'
+                  : '1s Sync Off'}
               </button>
               <button
                 type="button"

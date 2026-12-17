@@ -4,6 +4,7 @@ import { StockSetup } from '../types/market';
 
 interface StockPopupModalProps {
   stock: StockSetup | null;
+  marketState?: 'LIVE' | 'OFF';
   onClose: () => void;
   onLogToJournal: (stock: StockSetup) => void;
 }
@@ -35,6 +36,7 @@ const getTechRatingLabel = (score?: number) => {
 
 export const StockPopupModal: React.FC<StockPopupModalProps> = ({
   stock,
+  marketState = 'LIVE',
   onClose,
   onLogToJournal,
 }) => {
@@ -165,13 +167,13 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label={`${stock.symbol} Order Block analysis`}
+      aria-label={`${stock.symbol} BullsEye analysis`}
     >
       <div
         className="w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D131A] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Modal Bar matching OrderBlock Card Header */}
+        {/* Top Modal Bar */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800/90 flex items-start justify-between gap-4">
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -208,6 +210,9 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
 
                 <div className="text-right font-mono tabular-nums">
                   <div className="text-lg font-bold text-slate-900 dark:text-white leading-tight">
+                    <span className="text-[10px] font-medium text-slate-400 mr-1.5">
+                      {marketState === 'OFF' ? 'CLOSE' : 'LTP'}
+                    </span>
                     ₹{formatPrice(stock.ltp)}
                   </div>
                   <div
@@ -225,7 +230,7 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
               </div>
             </div>
 
-            {/* OrderBlock 10-Field Telemetry Grid (matches video card) */}
+            {/* 10-Field Telemetry Grid */}
             <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-1.5 text-[11px] font-mono tabular-nums">
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 dark:text-slate-400">RANK</span>
@@ -291,7 +296,7 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">OB</span>
+                <span className="text-slate-500 dark:text-slate-400">BULLSEYE</span>
                 <span className="text-slate-900 dark:text-slate-100 font-medium">
                   {formatPrice(ob.obLow)}–{formatPrice(ob.obHigh)}
                 </span>
@@ -355,7 +360,7 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
 
         {/* Main Content Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12">
-          {/* Left: Interactive 5m Order Block & Step-Zone Chart */}
+          {/* Left: Interactive 5m BullsEye & Step-Zone Chart */}
           <div className="lg:col-span-8 p-4 sm:p-5 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800">
             {/* Layer Toggles & Crosshair OHLCV Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -372,7 +377,7 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 <Layers className="w-3.5 h-3.5 text-slate-400 mr-0.5" />
                 {[
-                  { label: 'OB Zones', active: showOB, toggle: () => setShowOB((v) => !v) },
+                  { label: 'BullsEye Zones', active: showOB, toggle: () => setShowOB((v) => !v) },
                   { label: `Z / ${invLabel}`, active: showZS1, toggle: () => setShowZS1((v) => !v) },
                   { label: 'BOS', active: showBOS, toggle: () => setShowBOS((v) => !v) },
                   { label: 'LIQ', active: showLiq, toggle: () => setShowLiq((v) => !v) },
@@ -838,17 +843,17 @@ export const StockPopupModal: React.FC<StockPopupModalProps> = ({
               </div>
 
               <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                Zone <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">Z</span> marks the {ob.obTime} IST 5m Order Block edge. Structure invalidates beyond{' '}
+                Zone <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">Z</span> marks the {ob.obTime} IST 5m BullsEye edge. Structure invalidates beyond{' '}
                 <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
                   {invLabel} ₹{formatPrice(ob.invalidationLevel)}
                 </span>
                 .
               </div>
 
-              {/* Live NSE & TradingView Fundamentals */}
+              {/* NSE & TradingView Fundamentals */}
               <div className="space-y-1.5 text-[11px] font-mono tabular-nums bg-slate-50 dark:bg-[#070B10] rounded-lg p-3 border border-slate-200/80 dark:border-slate-800">
                 <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold mb-1">
-                  Live Market Details
+                  {marketState === 'OFF' ? 'Closing Market Details' : 'Live Market Details'}
                 </div>
                 {stock.industry && (
                   <div className="flex justify-between gap-2">

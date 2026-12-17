@@ -202,7 +202,7 @@ export function detectOrderBlock(
       kind: 'support',
     });
     stepZones.push({
-      label: `OB ${obLow.toFixed(1)}–${obHigh.toFixed(1)}`,
+      label: `BE ${obLow.toFixed(1)}–${obHigh.toFixed(1)}`,
       low: obLow,
       high: obHigh,
       candleIndex: bestObIndex,
@@ -224,7 +224,7 @@ export function detectOrderBlock(
       kind: 'resistance',
     });
     stepZones.push({
-      label: `OB ${obLow.toFixed(1)}–${obHigh.toFixed(1)}`,
+      label: `BE ${obLow.toFixed(1)}–${obHigh.toFixed(1)}`,
       low: obLow,
       high: obHigh,
       candleIndex: bestObIndex,
@@ -513,7 +513,7 @@ export function buildMarketSnapshot(
           : Number((100 - (i / (total - 1)) * 99).toFixed(1));
 
       let status: RuleStatus = 'WATCH';
-      let reason = 'Valid OB · Below Top-3 Cut';
+      let reason = 'Valid BullsEye · Below Top-3 Cut';
 
       if (Math.abs(stock.distanceToZPct) > 2.6) {
         status = 'SKIP';
@@ -525,7 +525,7 @@ export function buildMarketSnapshot(
           reason = 'Sector Cap (2/2 Max)';
         } else if (totalPicks < 3) {
           status = 'PICK';
-          reason = 'Top Rank · Clean 5m OB · Sector Cap OK';
+          reason = 'Top Rank · Clean 5m BullsEye · Sector Cap OK';
           sectorPickCount[stock.sector] = secCount + 1;
           totalPicks += 1;
         }

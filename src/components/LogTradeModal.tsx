@@ -28,7 +28,7 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
   const [exitPrice, setExitPrice] = useState(0);
   const [zLevel, setZLevel] = useState<string>('');
   const [stopLevel, setStopLevel] = useState<string>('');
-  const [setupTag, setSetupTag] = useState('Bullish PICK · 5m OB');
+  const [setupTag, setSetupTag] = useState('Bullish PICK · 5m BullsEye');
   const [followedRules, setFollowedRules] = useState(true);
   const [notes, setNotes] = useState('');
 
@@ -66,7 +66,7 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
         ? String(defaultStock.orderBlock.invalidationLevel)
         : ''
     );
-    setSetupTag(initialDraft?.setupTag || 'Bullish PICK · 5m OB');
+    setSetupTag(initialDraft?.setupTag || 'Bullish PICK · 5m BullsEye');
     setFollowedRules(initialDraft?.followedRules ?? true);
     setNotes(initialDraft?.notes || '');
   }, [isOpen, initialDraft, today, availableStocks]);
@@ -127,7 +127,7 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
               Log NSE Trade
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Record intraday or multi-day Order Block setups
+              Record intraday or multi-day setups in your BullsEye Journal
             </p>
           </div>
           <button
@@ -305,9 +305,9 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
                 onChange={(e) => setSetupTag(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#070B10] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
               >
-                <option value="Bullish PICK · 5m OB">Bullish PICK · 5m OB</option>
-                <option value="Bearish PICK · 5m OB">Bearish PICK · 5m OB</option>
-                <option value="Liquidity Sweep + OB">Liquidity Sweep + OB</option>
+                <option value="Bullish PICK · 5m BullsEye">Bullish PICK · 5m BullsEye</option>
+                <option value="Bearish PICK · 5m BullsEye">Bearish PICK · 5m BullsEye</option>
+                <option value="Liquidity Sweep + BullsEye">Liquidity Sweep + BullsEye</option>
                 <option value="Sector Flow Continuation">Sector Flow Continuation</option>
                 <option value="Discretionary Scalp">Discretionary Scalp</option>
               </select>

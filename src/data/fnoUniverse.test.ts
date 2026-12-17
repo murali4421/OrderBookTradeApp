@@ -106,7 +106,7 @@ test('buildMarketSnapshot dynamically builds ranked boards and sectors without h
   assert.equal(snap.bearishBoard[0].boardRank, 1);
 });
 
-test('OrderBlock zones, stepZones, conviction, real VWAP/ATR, and PICK sector caps are valid', () => {
+test('BullsEye zones, stepZones, conviction, real VWAP/ATR, and PICK sector caps are valid', () => {
   const quotes = makeDynamicQuotes();
   const snap = buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, quotes);
 

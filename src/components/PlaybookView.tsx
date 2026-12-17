@@ -21,10 +21,10 @@ export const PlaybookView: React.FC = () => {
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D131A] p-5 space-y-5">
           <div>
             <h1 className="text-lg font-display font-bold text-slate-900 dark:text-white">
-              OrderBlock Terminal Playbook
+              BullsEye Trading Playbook
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Structured intraday workflow for Indian NSE F&O stocks — eliminating emotional chart-flipping through objective strength rankings and 5-minute institutional zones.
+              Structured intraday workflow for Indian NSE stocks — eliminating emotional chart-flipping through objective strength rankings and 5-minute institutional zones.
             </p>
           </div>
 
@@ -34,16 +34,16 @@ export const PlaybookView: React.FC = () => {
                 01. Directional Strength & Boards
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Every F&O stock is scored every minute by measuring how far price has traveled from Today&apos;s Open in one direction, normalized by its typical daily range (ATR). Bullish and Bearish boards sort stocks by percentile rank (e.g. <span className="font-mono">p99.8 · #1/34</span>).
+                Every NSE stock is scored in real time by measuring how far price has traveled from Today&apos;s Open in one direction, normalized by its typical daily range (ATR). Bullish and Bearish boards sort stocks by percentile rank (e.g. <span className="font-mono">p99.8 · #1/45</span>).
               </p>
             </div>
 
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070B10] space-y-2">
               <div className="text-xs font-display font-semibold text-emerald-600 dark:text-emerald-400">
-                02. 5-Minute Order Block (OB)
+                02. 5-Minute BullsEye Zone
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                On completed 5-minute candles, a Bullish OB is the last bearish candle immediately preceding an impulsive upward displacement that triggers a Break of Structure (<span className="font-mono">BOS</span>). A Bearish OB is the mirror opposite before a downward break.
+                On completed 5-minute candles, a Bullish BullsEye zone is the last bearish candle immediately preceding an impulsive upward displacement that triggers a Break of Structure (<span className="font-mono">BOS</span>). A Bearish BullsEye zone is the mirror opposite before a downward break.
               </p>
             </div>
 
@@ -52,7 +52,7 @@ export const PlaybookView: React.FC = () => {
                 03. Z, S1 / R1 & Risk Invalidation
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                <span className="font-mono font-semibold">Z</span> marks the primary order block zone edge where setups are planned. <span className="font-mono font-semibold">S1</span> sits just below a bullish block and <span className="font-mono font-semibold">R1</span> sits just above a bearish block—defining exact invalidation and risk per share (<span className="font-mono">|Z − S1|</span>).
+                <span className="font-mono font-semibold">Z</span> marks the primary BullsEye zone edge where setups are planned. <span className="font-mono font-semibold">S1</span> sits just below a bullish zone and <span className="font-mono font-semibold">R1</span> sits just above a bearish zone—defining exact invalidation and risk per share (<span className="font-mono">|Z − S1|</span>).
               </p>
             </div>
 

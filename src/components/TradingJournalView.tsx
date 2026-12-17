@@ -158,7 +158,7 @@ export const TradingJournalView: React.FC<TradingJournalViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'orderblock_journal.csv';
+    a.download = 'bullseye_journal.csv';
     a.click();
     URL.revokeObjectURL(url);
   };

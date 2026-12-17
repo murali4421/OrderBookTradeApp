@@ -4,6 +4,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildLiveBridgeCandles, roundTick } from './src/data/fnoUniverse.ts';
 import { getIstMarketSchedule } from './src/data/marketSchedule.ts';
+import {
+  isCandleCacheValidForSession,
+  selectSessionQuotes,
+} from './src/data/sessionFeedPolicy.ts';
 import type { Candle, LiveStockQuote, MarketFeedResponse } from './src/types/market.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -125,8 +129,16 @@ async function tryFetchDirectNsePortal(): Promise<Map<string, NseDirectRow>> {
     }
 
     const json = (await apiRes.json()) as {
+      timestamp?: string;
+      metadata?: { timestamp?: string };
       data?: Array<Record<string, unknown>>;
     };
+    const rawNseTs = json.metadata?.timestamp || json.timestamp || '';
+    const parsedNseMs = rawNseTs ? Date.parse(String(rawNseTs)) : NaN;
+    const nseSessionDate = Number.isFinite(parsedNseMs)
+      ? formatIstDate(Math.floor(parsedNseMs / 1000))
+      : undefined;
+
     for (const row of json.data || []) {
       const sym = String(row.symbol || '').toUpperCase().trim();
       if (!sym || sym.includes('NIFTY') || !SYMBOL_REGEX.test(sym)) continue;
@@ -141,6 +153,7 @@ async function tryFetchDirectNsePortal(): Promise<Map<string, NseDirectRow>> {
         dayLow: Number(row.dayLow || 0),
         volume: Number(row.totalTradedVolume || 0),
         pctChange: Number(row.pChange || 0),
+        sessionDate: nseSessionDate,
       });
     }
   } catch {
@@ -176,6 +189,7 @@ const TV_COLUMNS = [
   'Recommend.All',
   'price_52_week_high',
   'price_52_week_low',
+  'time',
 ];
 
 function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
@@ -228,6 +242,9 @@ function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
     Number.isFinite(Number(d[17])) && Number(d[17]) > 0 ? Number(d[17]) : undefined;
   const low52W =
     Number.isFinite(Number(d[18])) && Number(d[18]) > 0 ? Number(d[18]) : undefined;
+  const rawTime = Number(d[19]);
+  const sessionDate =
+    Number.isFinite(rawTime) && rawTime > 0 ? formatIstDate(rawTime) : undefined;
 
   return {
     symbol,
@@ -250,6 +267,7 @@ function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
     techRating,
     high52W,
     low52W,
+    sessionDate,
     candles: [],
     hasRealIntradayCandles: false,
   };
@@ -340,12 +358,19 @@ async function fetchSingleTvQuote(symbol: string): Promise<LiveStockQuote | null
   }
 }
 
-async function fetchSymbol5mCandles(symbol: string): Promise<CandleCacheEntry | null> {
+async function fetchSymbol5mCandles(
+  symbol: string,
+  expectedSessionDate?: string
+): Promise<CandleCacheEntry | null> {
   if (!SYMBOL_REGEX.test(symbol)) return null;
   const existing = candleCache.get(symbol);
   if (existing?.inFlight) {
     await existing.inFlight;
-    return candleCache.get(symbol) || null;
+    const afterWait = candleCache.get(symbol);
+    return afterWait &&
+      isCandleCacheValidForSession(afterWait.sessionDate, expectedSessionDate)
+      ? afterWait
+      : null;
   }
 
   const controller = new AbortController();
@@ -388,8 +413,17 @@ async function fetchSymbol5mCandles(symbol: string): Promise<CandleCacheEntry | 
       const quote = result.indicators?.quote?.[0];
       if (!quote || timestamps.length === 0) return;
 
+      const regTime = result.meta.regularMarketTime || timestamps[timestamps.length - 1];
+      const sessionDate = formatIstDate(regTime);
+      if (expectedSessionDate && sessionDate !== expectedSessionDate) {
+        return;
+      }
+
       const candles: Candle[] = [];
       for (let i = 0; i < timestamps.length; i++) {
+        if (expectedSessionDate && formatIstDate(timestamps[i]) !== expectedSessionDate) {
+          continue;
+        }
         const o = quote.open?.[i];
         const h = quote.high?.[i];
         const l = quote.low?.[i];
@@ -412,8 +446,6 @@ async function fetchSymbol5mCandles(symbol: string): Promise<CandleCacheEntry | 
       const prevClose = roundTick(
         result.meta.chartPreviousClose || result.meta.previousClose || candles[0].open
       );
-      const regTime = result.meta.regularMarketTime || timestamps[timestamps.length - 1];
-      const sessionDate = formatIstDate(regTime);
 
       candleCache.set(symbol, {
         candles,
@@ -456,13 +488,20 @@ async function fetchSymbol5mCandles(symbol: string): Promise<CandleCacheEntry | 
  * Non-blocking background updater that refreshes real 5m intraday candles
  * for dynamically discovered symbols without slowing down 1-second quote polling.
  */
-function scheduleBackgroundCandleSync(symbols: string[], isMarketLive: boolean) {
+function scheduleBackgroundCandleSync(
+  symbols: string[],
+  isMarketLive: boolean,
+  requiredSessionDate?: string
+) {
   if (backgroundCandleQueueRunning || symbols.length === 0) return;
 
   const candleTtlMs = isMarketLive ? 45_000 : 300_000;
   const staleSymbols = symbols.filter((sym) => {
     const entry = candleCache.get(sym);
     if (!entry || entry.candles.length === 0) return true;
+    if (!isCandleCacheValidForSession(entry.sessionDate, requiredSessionDate)) {
+      return true;
+    }
     return Date.now() - entry.fetchedAtMs > candleTtlMs;
   });
 
@@ -474,7 +513,9 @@ function scheduleBackgroundCandleSync(symbols: string[], isMarketLive: boolean) 
       const batchSize = 15;
       for (let i = 0; i < staleSymbols.length; i += batchSize) {
         const chunk = staleSymbols.slice(i, i + batchSize);
-        await Promise.all(chunk.map((sym) => fetchSymbol5mCandles(sym)));
+        await Promise.all(
+          chunk.map((sym) => fetchSymbol5mCandles(sym, requiredSessionDate))
+        );
       }
     } finally {
       backgroundCandleQueueRunning = false;
@@ -482,9 +523,16 @@ function scheduleBackgroundCandleSync(symbols: string[], isMarketLive: boolean) 
   })();
 }
 
-function enrichQuoteWithCachedCandles(quote: LiveStockQuote): LiveStockQuote {
+function enrichQuoteWithCachedCandles(
+  quote: LiveStockQuote,
+  requiredSessionDate?: string
+): LiveStockQuote {
   const cached = candleCache.get(quote.symbol);
-  if (cached && cached.candles.length >= 4) {
+  if (
+    cached &&
+    cached.candles.length >= 4 &&
+    isCandleCacheValidForSession(cached.sessionDate, requiredSessionDate)
+  ) {
     const candles = cached.candles.map((c) => ({ ...c }));
     const last = candles[candles.length - 1];
     last.close = quote.ltp;
@@ -529,23 +577,42 @@ async function fetchLiveMarketSnapshot(): Promise<MarketFeedResponse> {
       dayLow: direct.dayLow > 0 ? roundTick(direct.dayLow) : q.dayLow,
       volume: direct.volume > 0 ? Math.round(direct.volume) : q.volume,
       pctChange: Number.isFinite(direct.pctChange) ? direct.pctChange : q.pctChange,
+      sessionDate: direct.sessionDate || q.sessionDate,
     };
   });
 
-  // Fallback gracefully to cached live payload if a transient upstream blip returns 0
-  const baseQuotes =
-    merged.length > 0 ? merged : feedCache.payload?.stocks || [];
+  // Only reuse previous payload on transient upstream empty if it matches current live session rules
+  const canReuseCached =
+    merged.length === 0 &&
+    Boolean(feedCache.payload?.stocks?.length) &&
+    (!schedule.isMarketLive || feedCache.payload?.sessionDate === schedule.istDate);
+  const candidateQuotes = canReuseCached
+    ? feedCache.payload?.stocks || []
+    : merged;
 
-  // Trigger non-blocking background 5m candle hydration for discovered symbols
+  const sessionResult = selectSessionQuotes(candidateQuotes, schedule);
+  const isEffectiveLive = sessionResult.marketState === 'LIVE';
+
+  // Purge any prior-date candle cache entries during an active live trading day
+  if (isEffectiveLive) {
+    for (const [sym, entry] of candleCache.entries()) {
+      if (entry.sessionDate && entry.sessionDate !== sessionResult.sessionDate) {
+        candleCache.delete(sym);
+      }
+    }
+  }
+
+  // Trigger non-blocking background 5m candle hydration strictly for the active session date
   scheduleBackgroundCandleSync(
-    baseQuotes.map((q) => q.symbol),
-    schedule.isMarketLive
+    sessionResult.stocks.map((q) => q.symbol),
+    isEffectiveLive,
+    sessionResult.sessionDate
   );
 
-  const enrichedStocks = baseQuotes.map(enrichQuoteWithCachedCandles);
+  const enrichedStocks = sessionResult.stocks.map((q) =>
+    enrichQuoteWithCachedCandles(q, sessionResult.sessionDate)
+  );
   const sectorSet = new Set(enrichedStocks.map((s) => s.sector));
-  const sessionDate =
-    enrichedStocks.find((s) => s.sessionDate)?.sessionDate || schedule.istDate;
 
   const hasDirectNse = nseDirectMap.size > 0;
   const sourcePortal = hasDirectNse
@@ -553,19 +620,14 @@ async function fetchLiveMarketSnapshot(): Promise<MarketFeedResponse> {
     : 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/';
 
   return {
-    marketState: schedule.status,
-    statusLabel: schedule.statusLabel,
+    marketState: sessionResult.marketState,
+    statusLabel: sessionResult.statusLabel,
     windowLabel: schedule.windowLabel,
     istDate: schedule.istDate,
     istTime: schedule.istTime,
-    sessionDate,
+    sessionDate: sessionResult.sessionDate,
     sourcePortal,
-    feedMode:
-      enrichedStocks.length > 0
-        ? schedule.isMarketLive
-          ? 'NSE_LIVE'
-          : 'NSE_LAST_SESSION'
-        : 'LOCAL_SIM',
+    feedMode: sessionResult.feedMode,
     fetchedAt: new Date().toISOString(),
     stockCount: enrichedStocks.length,
     sectorCount: sectorSet.size,
@@ -575,6 +637,17 @@ async function fetchLiveMarketSnapshot(): Promise<MarketFeedResponse> {
 
 async function getMarketFeed(forceRefresh = false): Promise<MarketFeedResponse> {
   const schedule = getIstMarketSchedule();
+  // Invalidate cache immediately when crossing the 09:15 / 16:30 boundary or IST midnight
+  const boundaryChanged =
+    Boolean(feedCache.payload) &&
+    (feedCache.payload!.istDate !== schedule.istDate ||
+      (schedule.isMarketLive && feedCache.payload!.marketState === 'OFF' && feedCache.payload!.sessionDate !== schedule.istDate));
+
+  if (boundaryChanged) {
+    feedCache.payload = null;
+    feedCache.fetchedAtMs = 0;
+  }
+
   // Support 1-second auto-refresh when live or explicitly refreshed
   const ttlMs = schedule.isMarketLive ? 900 : 4000;
   const ageMs = Date.now() - feedCache.fetchedAtMs;
@@ -582,12 +655,12 @@ async function getMarketFeed(forceRefresh = false): Promise<MarketFeedResponse> 
   if (feedCache.payload && !forceRefresh && ageMs < ttlMs) {
     return {
       ...feedCache.payload,
-      marketState: schedule.status,
-      statusLabel: schedule.statusLabel,
       istDate: schedule.istDate,
       istTime: schedule.istTime,
-      // Re-attach latest background-hydrated 5m candles even on cached hits
-      stocks: feedCache.payload.stocks.map(enrichQuoteWithCachedCandles),
+      // Re-attach latest background-hydrated 5m candles matching the session date
+      stocks: feedCache.payload.stocks.map((q) =>
+        enrichQuoteWithCachedCandles(q, feedCache.payload?.sessionDate)
+      ),
     };
   }
 
@@ -595,11 +668,11 @@ async function getMarketFeed(forceRefresh = false): Promise<MarketFeedResponse> 
   if (forceRefresh && feedCache.payload && ageMs < 850) {
     return {
       ...feedCache.payload,
-      marketState: schedule.status,
-      statusLabel: schedule.statusLabel,
       istDate: schedule.istDate,
       istTime: schedule.istTime,
-      stocks: feedCache.payload.stocks.map(enrichQuoteWithCachedCandles),
+      stocks: feedCache.payload.stocks.map((q) =>
+        enrichQuoteWithCachedCandles(q, feedCache.payload?.sessionDate)
+      ),
     };
   }
 
@@ -609,7 +682,7 @@ async function getMarketFeed(forceRefresh = false): Promise<MarketFeedResponse> 
 
   feedCache.inFlight = fetchLiveMarketSnapshot()
     .then((payload) => {
-      if (payload.stockCount > 0) {
+      if (payload.stockCount > 0 || schedule.isMarketLive) {
         feedCache.payload = payload;
         feedCache.fetchedAtMs = Date.now();
       }
@@ -657,29 +730,46 @@ async function startServer() {
       }
 
       const schedule = getIstMarketSchedule();
+      const expectedDate =
+        feedCache.payload?.sessionDate ||
+        (schedule.isMarketLive ? schedule.istDate : undefined);
       const existing = candleCache.get(rawSym);
       const candleStale =
         !existing ||
         existing.candles.length === 0 ||
+        !isCandleCacheValidForSession(existing.sessionDate, expectedDate) ||
         Date.now() - existing.fetchedAtMs > (schedule.isMarketLive ? 15_000 : 180_000);
 
       const [quote] = await Promise.all([
         fetchSingleTvQuote(rawSym),
-        candleStale ? fetchSymbol5mCandles(rawSym) : Promise.resolve(existing),
+        candleStale
+          ? fetchSymbol5mCandles(rawSym, expectedDate)
+          : Promise.resolve(existing),
       ]);
 
       const fallbackFromFeed = feedCache.payload?.stocks.find((s) => s.symbol === rawSym);
       const base = quote || fallbackFromFeed;
       if (!base) {
-        res.status(404).json({ error: 'Stock not found in live feed' });
+        res.status(404).json({ error: 'Stock not found in active session feed' });
         return;
       }
 
+      if (
+        schedule.isMarketLive &&
+        feedCache.payload?.marketState === 'LIVE' &&
+        base.sessionDate &&
+        base.sessionDate !== schedule.istDate
+      ) {
+        res.status(404).json({ error: 'Stock has not traded in today live session yet' });
+        return;
+      }
+
+      const activeDate = base.sessionDate || expectedDate;
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        marketState: schedule.status,
+        marketState: feedCache.payload?.marketState || schedule.status,
         istTime: schedule.istTime,
-        stock: enrichQuoteWithCachedCandles(base),
+        stock: enrichQuoteWithCachedCandles(base, activeDate),
       });
     } catch (err) {
       res.status(500).json({
@@ -691,9 +781,68 @@ async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: null,
+      },
       appType: 'spa',
     });
+
+    // In HMR-disabled preview environments, @vite/client's default WebSocket connection
+    // fails behind HTTPS reverse proxies with "WebSocket closed without opened."
+    // Serve Vite's required client helpers directly without opening any WebSocket.
+    app.get('/@vite/client', (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+const noop = () => {};
+export function createHotContext() {
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    decline: noop,
+    invalidate: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return \`\${pathname}?\${queryToInject}\${search ? '&' + search.slice(1) : ''}\${hash || ''}\`;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -709,7 +858,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`OrderBlock live market server running on http://localhost:${port}`);
+    console.log(`BullsEye live market server running on http://localhost:${port}`);
     void getMarketFeed(false).catch(() => undefined);
   });
 }

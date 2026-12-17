@@ -18,6 +18,7 @@ interface TerminalBoardsProps {
   selectedSector: string;
   onSelectSector: (sector: string) => void;
   onSelectStock: (stock: StockSetup) => void;
+  marketState?: 'LIVE' | 'OFF';
   isLoading?: boolean;
 }
 
@@ -56,9 +57,8 @@ const ConvictionDots: React.FC<{ count: number; isBull: boolean }> = ({
 );
 
 /**
- * Exact visual match to order-block.com "Order Block Charts" stock tiles:
- * Dark chart plot, 5m candlesticks, horizontal shaded Order Block zone bands,
- * horizontal volume/liquidity profile bars along the right edge, and crisp white LTP tag.
+ * 5m candlestick tile with horizontal BullsEye zone bands,
+ * volume/liquidity profile shelves along the right edge, and price tag.
  */
 const MiniTileChart: React.FC<{ stock: StockSetup }> = ({ stock }) => {
   const isBull = stock.side === 'bullish' || stock.strength >= 0;
@@ -486,8 +486,10 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
   selectedSector,
   onSelectSector,
   onSelectStock,
+  marketState = 'LIVE',
   isLoading = false,
 }) => {
+  const isMarketClosed = marketState === 'OFF';
   const [flowMode, setFlowMode] = useState<'combined' | 'flow'>('combined');
   const [boardView, setBoardView] = useState<'tiles' | 'table'>('tiles');
   const [sortMode, setSortMode] = useState<SortMode>('rank');
@@ -808,7 +810,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
           textAnchor="end"
           className="fill-slate-400 text-[9px] font-mono"
         >
-          Now
+          {isMarketClosed ? 'Close' : 'Now'}
         </text>
         <text
           x={funnelX + funnelW / 2}
@@ -955,7 +957,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
           </div>
         </div>
 
-        {/* Compact OrderBlock Telemetry Grid */}
+        {/* Compact Telemetry Grid */}
         <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] font-mono tabular-nums mb-2 px-0.5">
           <div className="flex justify-between">
             <span className="text-slate-500">RANK</span>
@@ -1048,7 +1050,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
             </span>
           </div>
           <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            All Ranked · 5m OB + Volume Profile
+            All Ranked · 5m BullsEye + Volume Profile
           </span>
         </div>
 
@@ -1209,7 +1211,9 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
                 <tr>
                   <th className="py-2 pl-3 pr-2 font-medium">Rank</th>
                   <th className="py-2 px-2 font-medium">Symbol</th>
-                  <th className="py-2 px-2 font-medium text-right">LTP / %</th>
+                  <th className="py-2 px-2 font-medium text-right">
+                    {isMarketClosed ? 'Close / %' : 'LTP / %'}
+                  </th>
                   <th className="py-2 px-2 font-medium text-right">Z / {invLabel}</th>
                   <th className="py-2 pl-2 pr-3 font-medium text-right">Rule</th>
                 </tr>
@@ -1297,7 +1301,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
     <div className="space-y-4">
       {/* SECTION 1: Market Flow Map (Sector Ladder + Trajectory Curves + Ranked Funnel) + Liquidity Board */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* Left/Main (8 cols): OrderBlock Market Flow Map */}
+        {/* Left/Main (8 cols): Market Flow Map */}
         <div className="xl:col-span-8 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0A0E15] overflow-hidden flex flex-col">
           <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1422,10 +1426,10 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <div>
             <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white">
-              Live Bullish & Bearish Order Block Boards — All NSE India Stocks ({bullishBoard.length + bearishBoard.length})
+              {isMarketClosed ? 'Closing' : 'Live'} Bullish & Bearish BullsEye Boards — All NSE India Stocks ({bullishBoard.length + bearishBoard.length})
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Every Bullish and Bearish stock displayed together with 5m Order Block zone, horizontal liquidity profile, and LTP tag · Click any card for full chart
+              Every Bullish and Bearish stock displayed with 5m BullsEye zone, horizontal liquidity profile, and {isMarketClosed ? 'Closing' : 'LTP'} tag · Click any card for full chart
             </p>
           </div>
 

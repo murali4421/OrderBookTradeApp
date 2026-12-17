@@ -22,14 +22,17 @@ import { TradingJournalView } from './components/TradingJournalView';
 import { PlaybookView } from './components/PlaybookView';
 import { LogTradeModal } from './components/LogTradeModal';
 
-const JOURNAL_STORAGE_KEY = 'orderblock_journal_entries_v1';
-const THEME_STORAGE_KEY = 'orderblock_theme_v1';
+const JOURNAL_STORAGE_KEY = 'bullseye_journal_entries_v1';
+const THEME_STORAGE_KEY = 'bullseye_theme_v1';
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('terminal');
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      const saved =
+        localStorage.getItem(THEME_STORAGE_KEY) ||
+        localStorage.getItem('market_terminal_theme_v1') ||
+        localStorage.getItem('orderblock_theme_v1');
       if (saved === 'light' || saved === 'dark') return saved;
     } catch {
       // ignore storage errors
@@ -61,7 +64,10 @@ export default function App() {
   // Trading Journal state
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>(() => {
     try {
-      const raw = localStorage.getItem(JOURNAL_STORAGE_KEY);
+      const raw =
+        localStorage.getItem(JOURNAL_STORAGE_KEY) ||
+        localStorage.getItem('market_terminal_journal_entries_v1') ||
+        localStorage.getItem('orderblock_journal_entries_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return parsed;
@@ -122,14 +128,16 @@ export default function App() {
         const res = await fetch(url, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as MarketFeedResponse;
-        if (data && Array.isArray(data.stocks) && data.stocks.length > 0) {
+        if (data && Array.isArray(data.stocks)) {
           setLiveFeed(data);
-          const maxLen = Math.max(
-            ...data.stocks.map((s) => s.candles?.length || 0),
-            12
-          );
-          if (!userScrubbedRef.current) {
-            setCandleCount(maxLen);
+          if (data.stocks.length > 0) {
+            const maxLen = Math.max(
+              ...data.stocks.map((s) => s.candles?.length || 0),
+              12
+            );
+            if (!userScrubbedRef.current) {
+              setCandleCount(maxLen);
+            }
           }
           setLastSyncedLabel(`${getIstMarketSchedule().istTime} IST`);
         }
@@ -194,7 +202,7 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [autoRefresh, selectedSymbol, fetchLiveMarket, fetchSelectedStockDetails]);
 
-  // Immediate refresh whenever user clicks a stock to inspect its live details & 5m OB chart
+  // Immediate refresh whenever user clicks a stock to inspect its live details & 5m BullsEye chart
   useEffect(() => {
     if (selectedSymbol) {
       void fetchSelectedStockDetails(selectedSymbol);
@@ -303,8 +311,8 @@ export default function App() {
       setupTag:
         stock.ruleStatus === 'PICK'
           ? isBull
-            ? 'Bullish PICK · 5m OB'
-            : 'Bearish PICK · 5m OB'
+            ? 'Bullish PICK · 5m BullsEye'
+            : 'Bearish PICK · 5m BullsEye'
           : 'Sector Flow Continuation',
       followedRules: true,
       notes: `Rank #${stock.boardRank}/${stock.boardTotal} (p${stock.percentile.toFixed(1)}) · ${stock.ruleReason}`,
@@ -359,7 +367,7 @@ export default function App() {
               maxSessionCandles={maxSessionCandles}
               onCandleCountChange={handleCandleCountChange}
               onSelectStock={(s) => setSelectedSymbol(s.symbol)}
-              marketState={schedule.status}
+              marketState={liveFeed?.marketState || schedule.status}
               istTime={schedule.istTime}
               sessionDate={liveFeed?.sessionDate || schedule.istDate}
               sourcePortal={liveFeed?.sourcePortal || ''}
@@ -376,6 +384,7 @@ export default function App() {
               selectedSector={selectedSector}
               onSelectSector={setSelectedSector}
               onSelectStock={(s) => setSelectedSymbol(s.symbol)}
+              marketState={liveFeed?.marketState || schedule.status}
               isLoading={isInitialLoading && snapshot.allStocks.length === 0}
             />
           </>
@@ -386,6 +395,7 @@ export default function App() {
             allStocks={snapshot.allStocks}
             sectorFlow={snapshot.sectorFlow}
             sectors={sectors}
+            marketState={liveFeed?.marketState || schedule.status}
             onSelectStock={(s) => setSelectedSymbol(s.symbol)}
           />
         )}
@@ -405,7 +415,7 @@ export default function App() {
       <footer className="border-t border-slate-200 dark:border-white/[0.08] py-3 px-4 sm:px-6 text-[11px] text-slate-500 dark:text-slate-400">
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>
-            OrderBlock Terminal · Live NSE India Market Flow & Order Block Analytics (nseindia.in · tradingview.com)
+            BullsEye · NSE India Market Flow & Zone Analytics (nseindia.in · tradingview.com)
           </span>
           <span>
             Market analytics software for educational and process analysis only; not SEBI-registered investment advice.
@@ -415,6 +425,7 @@ export default function App() {
 
       <StockPopupModal
         stock={selectedStock}
+        marketState={liveFeed?.marketState || schedule.status}
         onClose={() => setSelectedSymbol(null)}
         onLogToJournal={handleLogFromStock}
       />

@@ -6,6 +6,7 @@ interface MarketXRayViewProps {
   allStocks: StockSetup[];
   sectorFlow?: SectorFlowItem[];
   sectors: string[];
+  marketState?: 'LIVE' | 'OFF';
   onSelectStock: (stock: StockSetup) => void;
 }
 
@@ -13,6 +14,7 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
   allStocks,
   sectorFlow,
   sectors,
+  marketState = 'LIVE',
   onSelectStock,
 }) => {
   const [sectorFilter, setSectorFilter] = useState('ALL');
@@ -110,7 +112,7 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
               Market X-Ray — Whole-Market India NSE Spectrum
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Every live NSE stock stacked by intraday % move · Bullish above zero, Bearish below zero, Strongest ringed · Click any dot to open 5m OB chart
+              Every {marketState === 'OFF' ? 'closing' : 'live'} NSE stock stacked by intraday % move · Bullish above zero, Bearish below zero, Strongest ringed · Click any dot to open 5m BullsEye chart
             </p>
           </div>
 
@@ -340,7 +342,7 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
                 Intraday Momentum Trajectories
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Normalized ATR strength from 09:15 Open · Click any path or bar to open 5m Order Block chart
+                Normalized ATR strength from 09:15 Open · Click any path or bar to open 5m BullsEye chart
               </p>
             </div>
           </div>
