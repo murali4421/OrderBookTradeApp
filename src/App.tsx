@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_JOURNAL_ENTRIES,
   FNO_UNIVERSE,
+  TOTAL_SESSION_CANDLES,
   buildMarketSnapshot,
 } from './data/fnoUniverse';
+import { getIstMarketSchedule } from './data/marketSchedule';
 import {
   ActiveView,
   JournalEntry,
+  LiveStockQuote,
+  MarketFeedResponse,
   StockSetup,
   ThemeMode,
 } from './types/market';
@@ -34,8 +38,15 @@ export default function App() {
     return 'dark';
   });
 
+  // Live NSE Market Feed & IST Market Hours (09:15 AM - 04:30 PM IST)
+  const [schedule, setSchedule] = useState(() => getIstMarketSchedule());
+  const [liveFeed, setLiveFeed] = useState<MarketFeedResponse | null>(null);
+  const [isFetchingFeed, setIsFetchingFeed] = useState(true);
+  const [lastSyncedLabel, setLastSyncedLabel] = useState('--:--:-- IST');
+
   // Market terminal state
-  const [candleCount, setCandleCount] = useState(60); // 14:10 IST default
+  const [candleCount, setCandleCount] = useState(TOTAL_SESSION_CANDLES);
+  const userScrubbedRef = useRef(false);
   const [tickStep, setTickStep] = useState(0);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -88,18 +99,75 @@ export default function App() {
     }
   }, [journalEntries]);
 
-  // Auto-tick simulation every 15s when enabled
+  // Keep IST market schedule clock current (every 5s)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setSchedule(getIstMarketSchedule());
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const fetchNseMarket = useCallback(async (force = false) => {
+    setIsFetchingFeed(true);
+    try {
+      const url = force ? '/api/nse/market?refresh=1' : '/api/nse/market';
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as MarketFeedResponse;
+      if (data && Array.isArray(data.stocks) && data.stocks.length > 0) {
+        setLiveFeed(data);
+        const maxLen = Math.max(
+          ...data.stocks.map((s) => s.candles?.length || 0),
+          12
+        );
+        if (!userScrubbedRef.current) {
+          setCandleCount(maxLen);
+        }
+        setLastSyncedLabel(`${getIstMarketSchedule().istTime} IST`);
+      }
+    } catch {
+      // Fallback cache mode remains active seamlessly if offline/static deploy
+      setLastSyncedLabel(`${getIstMarketSchedule().istTime} IST`);
+    } finally {
+      setIsFetchingFeed(false);
+    }
+  }, []);
+
+  // Initial load of live/last-session NSE data
+  useEffect(() => {
+    void fetchNseMarket(false);
+  }, [fetchNseMarket]);
+
+  // Auto-refresh polling: 30s when market is LIVE (09:15-16:30 IST), 180s when OFF
   useEffect(() => {
     if (!autoRefresh) return;
+    const intervalMs = schedule.isMarketLive ? 30_000 : 180_000;
     const timer = window.setInterval(() => {
-      setTickStep((s) => s + 1);
-    }, 15000);
+      void fetchNseMarket(schedule.isMarketLive);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [autoRefresh]);
+  }, [autoRefresh, schedule.isMarketLive, fetchNseMarket]);
+
+  const liveQuotesMap = useMemo(() => {
+    if (!liveFeed?.stocks?.length) return null;
+    const map: Record<string, LiveStockQuote> = {};
+    for (const q of liveFeed.stocks) {
+      map[q.symbol] = q;
+    }
+    return map;
+  }, [liveFeed]);
+
+  const maxSessionCandles = useMemo(() => {
+    if (!liveFeed?.stocks?.length) return TOTAL_SESSION_CANDLES;
+    return Math.max(
+      18,
+      ...liveFeed.stocks.map((s) => s.candles?.length || 0)
+    );
+  }, [liveFeed]);
 
   const snapshot = useMemo(
-    () => buildMarketSnapshot(candleCount, tickStep),
-    [candleCount, tickStep]
+    () => buildMarketSnapshot(candleCount, tickStep, liveQuotesMap),
+    [candleCount, tickStep, liveQuotesMap]
   );
 
   const sectors = useMemo(
@@ -146,6 +214,16 @@ export default function App() {
     [selectedSymbol, snapshot.allStocks]
   );
 
+  const handleCandleCountChange = (count: number) => {
+    userScrubbedRef.current = count < maxSessionCandles;
+    setCandleCount(count);
+  };
+
+  const handleManualRefresh = () => {
+    setTickStep((t) => t + 1);
+    void fetchNseMarket(true);
+  };
+
   const handleOpenNewTrade = () => {
     setTradeDraft(null);
     setIsTradeModalOpen(true);
@@ -189,7 +267,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F4F7F6] dark:bg-[#070B10] text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex flex-col bg-[#F4F7F6] dark:bg-[#05070B] text-slate-900 dark:text-slate-100 transition-colors">
       <TopNav
         activeView={activeView}
         onSelectView={setActiveView}
@@ -216,10 +294,17 @@ export default function App() {
               onTogglePicksOnly={() => setPicksOnly((p) => !p)}
               autoRefresh={autoRefresh}
               onToggleAutoRefresh={() => setAutoRefresh((a) => !a)}
-              onManualRefresh={() => setTickStep((t) => t + 1)}
+              onManualRefresh={handleManualRefresh}
               candleCount={candleCount}
-              onCandleCountChange={setCandleCount}
+              maxSessionCandles={maxSessionCandles}
+              onCandleCountChange={handleCandleCountChange}
               onSelectStock={(s) => setSelectedSymbol(s.symbol)}
+              marketState={schedule.status}
+              istTime={schedule.istTime}
+              sessionDate={liveFeed?.sessionDate || schedule.istDate}
+              feedMode={liveFeed?.feedMode || 'LOCAL_SIM'}
+              isFetchingFeed={isFetchingFeed}
+              lastSyncedLabel={lastSyncedLabel}
             />
 
             <TerminalBoards
@@ -255,10 +340,10 @@ export default function App() {
         {activeView === 'playbook' && <PlaybookView />}
       </main>
 
-      <footer className="border-t border-slate-200 dark:border-slate-800/80 py-3 px-4 sm:px-6 text-[11px] text-slate-500 dark:text-slate-400">
+      <footer className="border-t border-slate-200 dark:border-white/[0.08] py-3 px-4 sm:px-6 text-[11px] text-slate-500 dark:text-slate-400">
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>
-            OrderBlock Terminal · NSE F&O Order Block & Liquidity Analytics
+            OrderBlock Terminal · NSE F&O Order Block & Liquidity Analytics (nseindia.in)
           </span>
           <span>
             Market analytics software for educational and process analysis only; not SEBI-registered investment advice.

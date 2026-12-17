@@ -1,6 +1,7 @@
 import {
   Candle,
   JournalEntry,
+  LiveStockQuote,
   OiBuildupLabel,
   OrderBlockZone,
   PriceZoneBand,
@@ -11,56 +12,64 @@ import {
 } from '../types/market';
 
 export const FNO_UNIVERSE: StockUniverseSeed[] = [
-  // Banking & Finance (8)
-  { symbol: 'HDFCBANK', name: 'HDFC Bank Ltd', sector: 'Banking & Finance', basePrice: 1742, lotSize: 550, atrPct: 1.45, liquidityScore: 98, biasSeed: 1.65 },
-  { symbol: 'ICICIBANK', name: 'ICICI Bank Ltd', sector: 'Banking & Finance', basePrice: 1296, lotSize: 700, atrPct: 1.55, liquidityScore: 96, biasSeed: 1.95 },
-  { symbol: 'SBIN', name: 'State Bank of India', sector: 'Banking & Finance', basePrice: 842, lotSize: 750, atrPct: 1.85, liquidityScore: 95, biasSeed: 1.45 },
-  { symbol: 'AXISBANK', name: 'Axis Bank Ltd', sector: 'Banking & Finance', basePrice: 1184, lotSize: 625, atrPct: 1.75, liquidityScore: 91, biasSeed: 0.95 },
-  { symbol: 'KOTAKBANK', name: 'Kotak Mahindra Bank', sector: 'Banking & Finance', basePrice: 1786, lotSize: 400, atrPct: 1.6, liquidityScore: 88, biasSeed: -0.65 },
-  { symbol: 'BAJFINANCE', name: 'Bajaj Finance Ltd', sector: 'Banking & Finance', basePrice: 6945, lotSize: 125, atrPct: 2.05, liquidityScore: 93, biasSeed: 2.15 },
+  // Banking & Finance (12)
+  { symbol: 'HDFCBANK', name: 'HDFC Bank Ltd', sector: 'Banking & Finance', basePrice: 878, lotSize: 550, atrPct: 1.45, liquidityScore: 98, biasSeed: 1.65 },
+  { symbol: 'ICICIBANK', name: 'ICICI Bank Ltd', sector: 'Banking & Finance', basePrice: 1659, lotSize: 700, atrPct: 1.55, liquidityScore: 96, biasSeed: 1.95 },
+  { symbol: 'SBIN', name: 'State Bank of India', sector: 'Banking & Finance', basePrice: 1083, lotSize: 750, atrPct: 1.85, liquidityScore: 95, biasSeed: 1.45 },
+  { symbol: 'AXISBANK', name: 'Axis Bank Ltd', sector: 'Banking & Finance', basePrice: 1430, lotSize: 625, atrPct: 1.75, liquidityScore: 91, biasSeed: 0.95 },
+  { symbol: 'KOTAKBANK', name: 'Kotak Mahindra Bank', sector: 'Banking & Finance', basePrice: 519, lotSize: 400, atrPct: 1.6, liquidityScore: 88, biasSeed: -0.65 },
+  { symbol: 'BAJFINANCE', name: 'Bajaj Finance Ltd', sector: 'Banking & Finance', basePrice: 1045, lotSize: 750, atrPct: 2.05, liquidityScore: 93, biasSeed: 2.15 },
   { symbol: 'INDUSINDBK', name: 'IndusInd Bank Ltd', sector: 'Banking & Finance', basePrice: 1024, lotSize: 500, atrPct: 2.35, liquidityScore: 84, biasSeed: -1.85 },
-  { symbol: 'SHRIRAMFIN', name: 'Shriram Finance Ltd', sector: 'Banking & Finance', basePrice: 3040, lotSize: 150, atrPct: 2.2, liquidityScore: 82, biasSeed: 1.25 },
+  { symbol: 'SHRIRAMFIN', name: 'Shriram Finance Ltd', sector: 'Banking & Finance', basePrice: 872, lotSize: 825, atrPct: 2.2, liquidityScore: 82, biasSeed: 1.25 },
+  { symbol: 'FEDERALBNK', name: 'Federal Bank Ltd', sector: 'Banking & Finance', basePrice: 346, lotSize: 2500, atrPct: 2.05, liquidityScore: 87, biasSeed: -1.32 },
+  { symbol: 'PNB', name: 'Punjab National Bank', sector: 'Banking & Finance', basePrice: 144, lotSize: 4000, atrPct: 2.1, liquidityScore: 86, biasSeed: 1.12 },
+  { symbol: 'IREDA', name: 'Indian Renewable Energy Dev', sector: 'Banking & Finance', basePrice: 116, lotSize: 3450, atrPct: 2.4, liquidityScore: 88, biasSeed: 1.88 },
+  { symbol: 'MCX', name: 'Multi Commodity Exchange', sector: 'Banking & Finance', basePrice: 4053, lotSize: 200, atrPct: 2.35, liquidityScore: 85, biasSeed: -1.56 },
 
   // IT Services (7)
-  { symbol: 'TCS', name: 'Tata Consultancy Services', sector: 'IT Services', basePrice: 4185, lotSize: 175, atrPct: 1.35, liquidityScore: 94, biasSeed: -1.35 },
-  { symbol: 'INFY', name: 'Infosys Ltd', sector: 'IT Services', basePrice: 1918, lotSize: 400, atrPct: 1.55, liquidityScore: 96, biasSeed: -1.75 },
-  { symbol: 'HCLTECH', name: 'HCL Technologies Ltd', sector: 'IT Services', basePrice: 1865, lotSize: 350, atrPct: 1.65, liquidityScore: 89, biasSeed: -0.95 },
+  { symbol: 'TCS', name: 'Tata Consultancy Services', sector: 'IT Services', basePrice: 2495, lotSize: 175, atrPct: 1.35, liquidityScore: 94, biasSeed: -1.35 },
+  { symbol: 'INFY', name: 'Infosys Ltd', sector: 'IT Services', basePrice: 1095, lotSize: 400, atrPct: 1.55, liquidityScore: 96, biasSeed: -1.75 },
+  { symbol: 'HCLTECH', name: 'HCL Technologies Ltd', sector: 'IT Services', basePrice: 1434, lotSize: 350, atrPct: 1.65, liquidityScore: 89, biasSeed: -0.95 },
   { symbol: 'WIPRO', name: 'Wipro Ltd', sector: 'IT Services', basePrice: 298, lotSize: 1500, atrPct: 1.75, liquidityScore: 86, biasSeed: -1.55 },
   { symbol: 'TECHM', name: 'Tech Mahindra Ltd', sector: 'IT Services', basePrice: 1712, lotSize: 600, atrPct: 1.85, liquidityScore: 84, biasSeed: -1.15 },
   { symbol: 'PERSISTENT', name: 'Persistent Systems Ltd', sector: 'IT Services', basePrice: 5890, lotSize: 100, atrPct: 2.45, liquidityScore: 81, biasSeed: 0.72 },
-  { symbol: 'COFORGE', name: 'Coforge Ltd', sector: 'IT Services', basePrice: 8420, lotSize: 75, atrPct: 2.55, liquidityScore: 79, biasSeed: -2.05, eventRisk: 'Q3 Earnings Tomorrow' },
+  { symbol: 'COFORGE', name: 'Coforge Ltd', sector: 'IT Services', basePrice: 8420, lotSize: 75, atrPct: 2.55, liquidityScore: 79, biasSeed: -2.05, eventRisk: 'Q3 Earnings Watch' },
 
-  // Capital Goods & Defence (6)
+  // Capital Goods & Defence (9)
   { symbol: 'HAL', name: 'Hindustan Aeronautics', sector: 'Capital Goods & Defence', basePrice: 4460, lotSize: 150, atrPct: 2.35, liquidityScore: 92, biasSeed: 2.42 },
   { symbol: 'BEL', name: 'Bharat Electronics Ltd', sector: 'Capital Goods & Defence', basePrice: 312, lotSize: 2850, atrPct: 2.25, liquidityScore: 91, biasSeed: 2.08 },
   { symbol: 'LT', name: 'Larsen & Toubro Ltd', sector: 'Capital Goods & Defence', basePrice: 3685, lotSize: 150, atrPct: 1.65, liquidityScore: 93, biasSeed: 1.52 },
   { symbol: 'SIEMENS', name: 'Siemens Ltd', sector: 'Capital Goods & Defence', basePrice: 7120, lotSize: 150, atrPct: 2.1, liquidityScore: 83, biasSeed: 1.18 },
   { symbol: 'ABB', name: 'ABB India Ltd', sector: 'Capital Goods & Defence', basePrice: 7450, lotSize: 125, atrPct: 2.15, liquidityScore: 80, biasSeed: 0.85 },
-  { symbol: 'BHEL', name: 'Bharat Heavy Electricals', sector: 'Capital Goods & Defence', basePrice: 248, lotSize: 2625, atrPct: 2.65, liquidityScore: 87, biasSeed: 1.38 },
+  { symbol: 'BHEL', name: 'Bharat Heavy Electricals', sector: 'Capital Goods & Defence', basePrice: 456, lotSize: 2625, atrPct: 2.65, liquidityScore: 87, biasSeed: 1.38 },
+  { symbol: 'BLUESTARCO', name: 'Blue Star Ltd', sector: 'Capital Goods & Defence', basePrice: 1754, lotSize: 325, atrPct: 2.2, liquidityScore: 82, biasSeed: 1.64 },
+  { symbol: 'DIXON', name: 'Dixon Technologies (India)', sector: 'Capital Goods & Defence', basePrice: 12680, lotSize: 50, atrPct: 2.5, liquidityScore: 86, biasSeed: 1.48 },
+  { symbol: 'POLYCAB', name: 'Polycab India Ltd', sector: 'Capital Goods & Defence', basePrice: 7432, lotSize: 125, atrPct: 2.15, liquidityScore: 84, biasSeed: 1.24 },
 
   // Auto & EV (6)
-  { symbol: 'TATAMOTORS', name: 'Tata Motors Ltd', sector: 'Auto & EV', basePrice: 814, lotSize: 550, atrPct: 2.15, liquidityScore: 95, biasSeed: -1.62 },
+  { symbol: 'TMPV', name: 'Tata Motors Pass Veh Ltd', sector: 'Auto & EV', basePrice: 254, lotSize: 1500, atrPct: 2.15, liquidityScore: 95, biasSeed: -1.62 },
   { symbol: 'M&M', name: 'Mahindra & Mahindra Ltd', sector: 'Auto & EV', basePrice: 3045, lotSize: 175, atrPct: 1.85, liquidityScore: 91, biasSeed: 1.78 },
   { symbol: 'MARUTI', name: 'Maruti Suzuki India Ltd', sector: 'Auto & EV', basePrice: 11420, lotSize: 50, atrPct: 1.5, liquidityScore: 89, biasSeed: 0.45 },
-  { symbol: 'BAJAJ-AUTO', name: 'Bajaj Auto Ltd', sector: 'Auto & EV', basePrice: 9240, lotSize: 75, atrPct: 1.85, liquidityScore: 85, biasSeed: -1.12 },
+  { symbol: 'BAJAJ-AUTO', name: 'Bajaj Auto Ltd', sector: 'Auto & EV', basePrice: 10311, lotSize: 75, atrPct: 1.85, liquidityScore: 85, biasSeed: -1.12 },
   { symbol: 'EICHERMOT', name: 'Eicher Motors Ltd', sector: 'Auto & EV', basePrice: 4920, lotSize: 175, atrPct: 1.75, liquidityScore: 82, biasSeed: 0.88 },
   { symbol: 'TVSMOTOR', name: 'TVS Motor Company Ltd', sector: 'Auto & EV', basePrice: 2485, lotSize: 350, atrPct: 2.0, liquidityScore: 81, biasSeed: 1.15 },
 
   // Energy & Oil (6)
-  { symbol: 'RELIANCE', name: 'Reliance Industries Ltd', sector: 'Energy & Oil', basePrice: 1294, lotSize: 500, atrPct: 1.55, liquidityScore: 99, biasSeed: 1.82 },
+  { symbol: 'RELIANCE', name: 'Reliance Industries Ltd', sector: 'Energy & Oil', basePrice: 1244, lotSize: 500, atrPct: 1.55, liquidityScore: 99, biasSeed: 1.82 },
   { symbol: 'ONGC', name: 'Oil & Natural Gas Corp', sector: 'Energy & Oil', basePrice: 256, lotSize: 1925, atrPct: 2.15, liquidityScore: 88, biasSeed: -0.92 },
   { symbol: 'NTPC', name: 'NTPC Ltd', sector: 'Energy & Oil', basePrice: 368, lotSize: 1500, atrPct: 1.8, liquidityScore: 87, biasSeed: 0.78 },
   { symbol: 'POWERGRID', name: 'Power Grid Corp', sector: 'Energy & Oil', basePrice: 322, lotSize: 1800, atrPct: 1.7, liquidityScore: 85, biasSeed: 0.55 },
   { symbol: 'TATAPOWER', name: 'Tata Power Co Ltd', sector: 'Energy & Oil', basePrice: 418, lotSize: 1350, atrPct: 2.25, liquidityScore: 86, biasSeed: 1.32 },
   { symbol: 'BPCL', name: 'Bharat Petroleum Corp', sector: 'Energy & Oil', basePrice: 296, lotSize: 1800, atrPct: 2.2, liquidityScore: 83, biasSeed: -1.25 },
 
-  // Pharma & Health (6)
+  // Pharma & Health (7)
   { symbol: 'SUNPHARMA', name: 'Sun Pharmaceutical Ind', sector: 'Pharma & Health', basePrice: 1842, lotSize: 350, atrPct: 1.5, liquidityScore: 90, biasSeed: -0.78 },
   { symbol: 'CIPLA', name: 'Cipla Ltd', sector: 'Pharma & Health', basePrice: 1510, lotSize: 325, atrPct: 1.65, liquidityScore: 85, biasSeed: -1.42 },
-  { symbol: 'DRREDDY', name: 'Dr Reddys Laboratories', sector: 'Pharma & Health', basePrice: 1265, lotSize: 625, atrPct: 1.6, liquidityScore: 84, biasSeed: -1.05 },
+  { symbol: 'DRREDDY', name: 'Dr Reddys Laboratories', sector: 'Pharma & Health', basePrice: 1395, lotSize: 625, atrPct: 1.6, liquidityScore: 84, biasSeed: 1.15 },
   { symbol: 'DIVISLAB', name: 'Divis Laboratories Ltd', sector: 'Pharma & Health', basePrice: 5940, lotSize: 100, atrPct: 1.95, liquidityScore: 81, biasSeed: 0.62 },
-  { symbol: 'LUPIN', name: 'Lupin Ltd', sector: 'Pharma & Health', basePrice: 2145, lotSize: 425, atrPct: 2.1, liquidityScore: 79, biasSeed: -1.68 },
+  { symbol: 'LUPIN', name: 'Lupin Ltd', sector: 'Pharma & Health', basePrice: 2202, lotSize: 425, atrPct: 2.1, liquidityScore: 79, biasSeed: 1.68 },
   { symbol: 'APOLLOHOSP', name: 'Apollo Hospitals Ent', sector: 'Pharma & Health', basePrice: 7080, lotSize: 125, atrPct: 1.8, liquidityScore: 80, biasSeed: 0.38 },
+  { symbol: 'FORTIS', name: 'Fortis Healthcare Ltd', sector: 'Pharma & Health', basePrice: 895, lotSize: 750, atrPct: 2.05, liquidityScore: 84, biasSeed: -1.78 },
 
   // Metals & Mining (6)
   { symbol: 'TATASTEEL', name: 'Tata Steel Ltd', sector: 'Metals & Mining', basePrice: 146, lotSize: 5500, atrPct: 2.15, liquidityScore: 93, biasSeed: -1.92 },
@@ -70,29 +79,33 @@ export const FNO_UNIVERSE: StockUniverseSeed[] = [
   { symbol: 'NMDC', name: 'NMDC Ltd', sector: 'Metals & Mining', basePrice: 224, lotSize: 4500, atrPct: 2.4, liquidityScore: 80, biasSeed: -1.08 },
   { symbol: 'JINDALSTEL', name: 'Jindal Steel & Power', sector: 'Metals & Mining', basePrice: 952, lotSize: 625, atrPct: 2.2, liquidityScore: 82, biasSeed: -0.74 },
 
-  // FMCG & Consumer (5)
-  { symbol: 'ITC', name: 'ITC Ltd', sector: 'FMCG & Consumer', basePrice: 472, lotSize: 1600, atrPct: 1.25, liquidityScore: 94, biasSeed: 0.42 },
+  // FMCG & Consumer (7)
+  { symbol: 'ITC', name: 'ITC Ltd', sector: 'FMCG & Consumer', basePrice: 304, lotSize: 1600, atrPct: 1.25, liquidityScore: 94, biasSeed: 0.92 },
   { symbol: 'HINDUNILVR', name: 'Hindustan Unilever Ltd', sector: 'FMCG & Consumer', basePrice: 2395, lotSize: 300, atrPct: 1.35, liquidityScore: 89, biasSeed: -1.18 },
   { symbol: 'TITAN', name: 'Titan Company Ltd', sector: 'FMCG & Consumer', basePrice: 3340, lotSize: 175, atrPct: 1.75, liquidityScore: 90, biasSeed: 1.05 },
-  { symbol: 'TRENT', name: 'Trent Ltd', sector: 'FMCG & Consumer', basePrice: 6820, lotSize: 100, atrPct: 2.65, liquidityScore: 88, biasSeed: 2.28, eventRisk: 'Block Deal Watch' },
+  { symbol: 'TRENT', name: 'Trent Ltd', sector: 'FMCG & Consumer', basePrice: 3221, lotSize: 200, atrPct: 2.65, liquidityScore: 88, biasSeed: 2.28, eventRisk: 'Block Deal Watch' },
   { symbol: 'ASIANPAINT', name: 'Asian Paints Ltd', sector: 'FMCG & Consumer', basePrice: 2410, lotSize: 200, atrPct: 1.65, liquidityScore: 86, biasSeed: -1.88 },
+  { symbol: 'JUBLFOOD', name: 'Jubilant FoodWorks Ltd', sector: 'FMCG & Consumer', basePrice: 427, lotSize: 1250, atrPct: 2.1, liquidityScore: 82, biasSeed: 1.36 },
+  { symbol: 'SUPREMEIND', name: 'Supreme Industries Ltd', sector: 'FMCG & Consumer', basePrice: 2941, lotSize: 175, atrPct: 2.15, liquidityScore: 80, biasSeed: 1.54 },
 
   // Realty & Infra (5)
-  { symbol: 'DLF', name: 'DLF Ltd', sector: 'Realty & Infra', basePrice: 834, lotSize: 825, atrPct: 2.45, liquidityScore: 88, biasSeed: 1.72 },
-  { symbol: 'GODREJPROP', name: 'Godrej Properties Ltd', sector: 'Realty & Infra', basePrice: 2810, lotSize: 225, atrPct: 2.6, liquidityScore: 83, biasSeed: 1.44 },
+  { symbol: 'DLF', name: 'DLF Ltd', sector: 'Realty & Infra', basePrice: 807, lotSize: 825, atrPct: 2.45, liquidityScore: 88, biasSeed: 1.72 },
+  { symbol: 'GODREJPROP', name: 'Godrej Properties Ltd', sector: 'Realty & Infra', basePrice: 1860, lotSize: 225, atrPct: 2.6, liquidityScore: 83, biasSeed: -1.84 },
   { symbol: 'LODHA', name: 'Macrotech Developers', sector: 'Realty & Infra', basePrice: 1365, lotSize: 450, atrPct: 2.75, liquidityScore: 78, biasSeed: 0.92 },
   { symbol: 'ADANIPORTS', name: 'Adani Ports & SEZ', sector: 'Realty & Infra', basePrice: 1245, lotSize: 400, atrPct: 2.35, liquidityScore: 91, biasSeed: -0.84 },
   { symbol: 'ADANIENT', name: 'Adani Enterprises Ltd', sector: 'Realty & Infra', basePrice: 2540, lotSize: 300, atrPct: 2.95, liquidityScore: 90, biasSeed: -1.52 },
 
-  // Telecom & Digital (5)
+  // Telecom & Digital (7)
   { symbol: 'BHARTIARTL', name: 'Bharti Airtel Ltd', sector: 'Telecom & Digital', basePrice: 1624, lotSize: 475, atrPct: 1.55, liquidityScore: 95, biasSeed: 1.68 },
-  { symbol: 'INDIGO', name: 'InterGlobe Aviation', sector: 'Telecom & Digital', basePrice: 4480, lotSize: 150, atrPct: 2.1, liquidityScore: 86, biasSeed: 1.22 },
-  { symbol: 'ZOMATO', name: 'Zomato Ltd', sector: 'Telecom & Digital', basePrice: 284, lotSize: 2000, atrPct: 2.85, liquidityScore: 94, biasSeed: 1.92 },
+  { symbol: 'INDIGO', name: 'InterGlobe Aviation', sector: 'Telecom & Digital', basePrice: 5710, lotSize: 150, atrPct: 2.1, liquidityScore: 86, biasSeed: -1.22 },
+  { symbol: 'ETERNAL', name: 'Eternal Ltd (Zomato)', sector: 'Telecom & Digital', basePrice: 412, lotSize: 2000, atrPct: 2.85, liquidityScore: 94, biasSeed: 1.92 },
   { symbol: 'NAUKRI', name: 'Info Edge (India) Ltd', sector: 'Telecom & Digital', basePrice: 8290, lotSize: 75, atrPct: 2.2, liquidityScore: 77, biasSeed: 0.64 },
   { symbol: 'INDUSTOWER', name: 'Indus Towers Ltd', sector: 'Telecom & Digital', basePrice: 354, lotSize: 1700, atrPct: 2.45, liquidityScore: 81, biasSeed: -0.62 },
+  { symbol: 'PAYTM', name: 'One 97 Communications', sector: 'Telecom & Digital', basePrice: 1661, lotSize: 550, atrPct: 2.75, liquidityScore: 87, biasSeed: -1.72 },
+  { symbol: 'POLICYBZR', name: 'PB Fintech Ltd', sector: 'Telecom & Digital', basePrice: 1206, lotSize: 475, atrPct: 2.55, liquidityScore: 83, biasSeed: -1.46 },
 ];
 
-// Deterministic PRNG so each symbol maintains realistic, stable market geometry
+// Deterministic PRNG fallback when offline/static build cannot reach live feed
 function hashString(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -138,13 +151,11 @@ function generateSessionCandles(
   const effectiveBias = seedStock.biasSeed + sessionJitter;
   const isBull = effectiveBias >= 0;
 
-  // Pick a clean Order Block anchor region in the latter half of the session (between ~52% and ~80% of visible candles)
-  // while leaving a few intentionally extended momentum names (>2.4% away from Z) to exercise the extension filter.
   const isExtendedProfile =
-    seedStock.symbol === 'ZOMATO' ||
+    seedStock.symbol === 'ETERNAL' ||
     seedStock.symbol === 'BEL' ||
     seedStock.symbol === 'JSWSTEEL' ||
-    seedStock.symbol === 'TATAMOTORS';
+    seedStock.symbol === 'TMPV';
   const anchorMinRatio = isExtendedProfile ? 0.34 : 0.58;
   const anchorSpanRatio = isExtendedProfile ? 0.14 : 0.22;
   const obTargetIndex = Math.min(
@@ -160,29 +171,23 @@ function generateSessionCandles(
     const o = roundTick(price);
     let body = 0;
 
-    // Morning opening range chop (0..10)
     if (i < 10) {
       body = (rng() - 0.5) * stepVolatility * 1.3;
     } else if (i === obTargetIndex) {
-      // Last opposite candle before structural displacement!
       body = isBull
         ? -Math.max(stepVolatility * 0.9, normalMove * 0.12)
         : Math.max(stepVolatility * 0.9, normalMove * 0.12);
     } else if (i >= obTargetIndex + 1 && i <= obTargetIndex + 3) {
-      // Impulsive displacement breaking structure (BOS)
       const impulse = normalMove * (0.2 + rng() * 0.11);
       body = isBull ? impulse : -impulse;
     } else if (!isExtendedProfile && i > obTargetIndex + 3 && i <= obTargetIndex + 6) {
-      // Controlled pullback/retest toward the 5m OB edge (Z)
       const retrace = normalMove * (0.09 + rng() * 0.05);
       body = isBull ? -retrace : retrace;
     } else if (!isExtendedProfile && i > obTargetIndex + 6) {
-      // Measured continuation off the retested OB zone
       const drift = (effectiveBias / TOTAL_SESSION_CANDLES) * normalMove * 0.65;
       const noise = (rng() - 0.5) * stepVolatility * 0.55;
       body = drift + noise;
     } else {
-      // Pre-OB trend build-up or extended runner
       const driftMult = isExtendedProfile ? 1.28 : 1.02;
       const drift = (effectiveBias / TOTAL_SESSION_CANDLES) * normalMove * driftMult;
       const noise = (rng() - 0.48) * stepVolatility * 0.85;
@@ -195,7 +200,6 @@ function generateSessionCandles(
     const h = roundTick(Math.max(o, c) + upperWick);
     const l = roundTick(Math.min(o, c) - lowerWick);
 
-    // Volume spikes during opening (0..5) and during BOS displacement
     const baseVol = seedStock.liquidityScore * 1200;
     const volMult =
       i < 4
@@ -220,25 +224,24 @@ function generateSessionCandles(
   return { candles, prevClose };
 }
 
-function detectOrderBlock(
+export function detectOrderBlock(
   candles: Candle[],
   isBull: boolean
 ): OrderBlockZone {
   const n = candles.length;
-  const completedCount = Math.max(6, n - 1);
+  const completedCount = Math.max(4, n - 1);
 
-  let bestObIndex = Math.max(2, completedCount - 10);
+  let bestObIndex = Math.max(1, Math.min(completedCount - 1, completedCount - 10));
   let bestScore = -Infinity;
   let bosIndex = Math.min(completedCount - 1, bestObIndex + 2);
   let bosLevel = isBull ? candles[bestObIndex].high : candles[bestObIndex].low;
 
-  // Scan completed candles for the strongest opposite candle followed by a 2-3 candle BOS displacement
-  for (let i = 4; i < completedCount - 3; i++) {
+  const startScan = Math.min(4, Math.max(1, completedCount - 4));
+  for (let i = startScan; i < completedCount - 2; i++) {
     const c = candles[i];
     const isOpposite = isBull ? c.close < c.open : c.close > c.open;
     if (!isOpposite) continue;
 
-    // Look ahead 1..3 candles for impulsive displacement
     let disp = 0;
     let localBosIdx = i + 1;
     for (let k = 1; k <= 3 && i + k < completedCount; k++) {
@@ -250,7 +253,6 @@ function detectOrderBlock(
       }
     }
 
-    // Check prior swing high/low broken
     let priorSwing = isBull ? candles[i - 1].high : candles[i - 1].low;
     for (let p = Math.max(0, i - 6); p < i; p++) {
       priorSwing = isBull
@@ -286,7 +288,6 @@ function detectOrderBlock(
     isBull ? invalidationLevel - riskPerShare * 1.4 : invalidationLevel + riskPerShare * 1.4
   );
 
-  // Untouched liquidity pool (session extreme or major swing)
   let liquidityLevel = isBull ? candles[0].high : candles[0].low;
   for (let i = 0; i < completedCount; i++) {
     liquidityLevel = isBull
@@ -306,10 +307,9 @@ function detectOrderBlock(
       : Math.min(target1Level - riskPerShare * 1.1, zLevel - riskPerShare * 3.1)
   );
 
-  // Build progressive intraday step zones (S3, S2, OB/Z, R1, R2 for bullish; R3, R2, OB/Z, S1, S2 for bearish)
   const stepZones: PriceZoneBand[] = [];
-  const earlyIdx = Math.max(2, Math.floor(bestObIndex * 0.3));
-  const midIdx = Math.max(earlyIdx + 3, Math.floor(bestObIndex * 0.65));
+  const earlyIdx = Math.max(1, Math.floor(bestObIndex * 0.3));
+  const midIdx = Math.max(earlyIdx + 2, Math.floor(bestObIndex * 0.65));
   const earlyCandle = candles[Math.min(earlyIdx, candles.length - 1)];
   const midCandle = candles[Math.min(midIdx, candles.length - 1)];
 
@@ -385,63 +385,95 @@ function detectOrderBlock(
 }
 
 export function buildMarketSnapshot(
-  candleCount = 60,
-  tickStep = 0
+  candleCount = 75,
+  tickStep = 0,
+  liveQuotes?: Record<string, LiveStockQuote> | null
 ): {
   bullishBoard: StockSetup[];
   bearishBoard: StockSetup[];
   allStocks: StockSetup[];
   sectorFlow: SectorFlowItem[];
 } {
-  const rawSetups: StockSetup[] = FNO_UNIVERSE.map((seed, idx) => {
-    // Subtle deterministic micro-tick jitter per 1m refresh so rankings feel alive
-    const tickWave =
-      tickStep === 0
-        ? 0
-        : Math.sin(tickStep * 0.7 + idx * 1.3) * 0.14 +
-          Math.cos(tickStep * 0.35 + idx) * 0.08;
+  const hasLiveQuotes = Boolean(liveQuotes && Object.keys(liveQuotes).length > 0);
 
-    const { candles, prevClose } = generateSessionCandles(
-      seed,
-      tickWave,
-      candleCount
-    );
+  const rawSetups: StockSetup[] = FNO_UNIVERSE.map((seed, idx) => {
+    const live = liveQuotes?.[seed.symbol];
+    let candles: Candle[];
+    let prevClose: number;
+    let ltp: number;
+
+    if (live && live.candles && live.candles.length >= 4) {
+      const sliceCount = Math.min(
+        live.candles.length,
+        Math.max(12, candleCount)
+      );
+      candles = live.candles.slice(0, sliceCount).map((c, cIdx) => ({
+        ...c,
+        index: cIdx,
+      }));
+      prevClose = live.prevClose > 0 ? live.prevClose : candles[0].open;
+      const isFullSession = sliceCount >= live.candles.length;
+      ltp = isFullSession && live.ltp > 0
+        ? live.ltp
+        : candles[candles.length - 1].close;
+    } else {
+      const tickWave =
+        tickStep === 0
+          ? 0
+          : Math.sin(tickStep * 0.7 + idx * 1.3) * 0.14 +
+            Math.cos(tickStep * 0.35 + idx) * 0.08;
+      const sim = generateSessionCandles(seed, tickWave, candleCount);
+      candles = sim.candles;
+      prevClose = sim.prevClose;
+      ltp = candles[candles.length - 1].close;
+    }
 
     const openPrice = candles[0].open;
-    const lastCandle = candles[candles.length - 1];
-    const ltp = lastCandle.close;
     const pointsChange = roundTick(ltp - prevClose);
-    const pctChange = ((ltp - prevClose) / prevClose) * 100;
-    const intradayPct = ((ltp - openPrice) / openPrice) * 100;
-    const normalMove = openPrice * (seed.atrPct / 100);
-    const strength = (ltp - openPrice) / Math.max(0.1, normalMove);
+    const pctChange = prevClose > 0 ? ((ltp - prevClose) / prevClose) * 100 : 0;
+    const intradayPct = openPrice > 0 ? ((ltp - openPrice) / openPrice) * 100 : 0;
+    const normalMove = Math.max(0.1, openPrice * (seed.atrPct / 100));
+
+    // Normalized strength from today's move vs typical ATR; combine intraday move + day % change
+    // so gap-and-go NSE leaders rank accurately alongside intraday movers
+    const intradayStrength = (ltp - openPrice) / normalMove;
+    const dayStrength = (ltp - prevClose) / normalMove;
+    const strength = hasLiveQuotes
+      ? intradayStrength * 0.55 + dayStrength * 0.45
+      : intradayStrength;
     const isBull = strength >= 0;
 
     const orderBlock = detectOrderBlock(candles, isBull);
 
-    // Compute running VWAP series & strength trajectory across session candles
     let pvSum = 0;
     let vSum = 0;
     const vwapSeries: number[] = [];
     const strengthSeries: number[] = [];
     for (const c of candles) {
       const typical = (c.high + c.low + c.close) / 3;
-      pvSum += typical * c.volume;
-      vSum += c.volume;
+      const vol = Math.max(1, c.volume);
+      pvSum += typical * vol;
+      vSum += vol;
       vwapSeries.push(roundTick(pvSum / Math.max(1, vSum)));
-      strengthSeries.push(
-        Number(((c.close - openPrice) / Math.max(0.1, normalMove)).toFixed(3))
-      );
+      const cIntraday = (c.close - openPrice) / normalMove;
+      const cDay = (c.close - prevClose) / normalMove;
+      const cStrength = hasLiveQuotes ? cIntraday * 0.55 + cDay * 0.45 : cIntraday;
+      strengthSeries.push(Number(cStrength.toFixed(3)));
     }
     const vwap = vwapSeries[vwapSeries.length - 1] ?? ltp;
     const aboveVwap = ltp >= vwap;
 
+    const neutralBand = hasLiveQuotes ? 0.16 : 0.35;
     const side =
-      strength >= 0.35 ? 'bullish' : strength <= -0.35 ? 'bearish' : 'neutral';
+      strength >= neutralBand
+        ? 'bullish'
+        : strength <= -neutralBand
+        ? 'bearish'
+        : 'neutral';
 
-    const distanceToZPct = ((ltp - orderBlock.zLevel) / ltp) * 100;
+    const distanceToZPct = ltp > 0 ? ((ltp - orderBlock.zLevel) / ltp) * 100 : 0;
     const oiChangePct = Number(
-      (strength * 4.6 + ((idx % 5) - 2) * 0.9).toFixed(1)
+      (strength * 4.2 + ((idx % 5) - 2) * 0.65).toFixed(1)
     );
 
     const oiLabel: OiBuildupLabel =
@@ -514,10 +546,10 @@ export function buildMarketSnapshot(
       distanceToZPct,
       vwap,
       aboveVwap,
+      isLiveFeed: Boolean(live),
     };
   });
 
-  // Partition into Bullish and Bearish boards and rank
   const bullishBoard = rawSetups
     .filter((s) => s.side === 'bullish')
     .sort((a, b) => b.strength - a.strength);
@@ -569,7 +601,6 @@ export function buildMarketSnapshot(
   applyBoardRankingAndPickRules(bullishBoard);
   applyBoardRankingAndPickRules(bearishBoard);
 
-  // Neutral stocks keep rank 0
   rawSetups
     .filter((s) => s.side === 'neutral')
     .forEach((s) => {
@@ -577,7 +608,6 @@ export function buildMarketSnapshot(
       s.ruleReason = 'Low Directional Strength';
     });
 
-  // Compute Sector Flow
   const sectorMap = new Map<string, StockSetup[]>();
   for (const s of rawSetups) {
     const list = sectorMap.get(s.sector) || [];
@@ -615,8 +645,8 @@ export function buildMarketSnapshot(
 
 export interface SpectrumDot {
   stock: StockSetup;
-  bucketIndex: number; // 0..32 along -4%..+4%
-  stackIndex: number; // vertical index within bucket
+  bucketIndex: number;
+  stackIndex: number;
   isStrongest: boolean;
 }
 
@@ -674,66 +704,66 @@ export function buildSpectrumStacks(
 export const DEFAULT_JOURNAL_ENTRIES: JournalEntry[] = [
   {
     id: 'j-101',
-    fromDate: '2026-12-14',
-    toDate: '2026-12-14',
-    symbol: 'HAL',
+    fromDate: '2026-12-17',
+    toDate: '2026-12-17',
+    symbol: 'LUPIN',
     side: 'LONG',
-    qty: 150,
-    entryPrice: 4412.5,
-    exitPrice: 4478.0,
-    zLevel: 4410.0,
-    stopLevel: 4388.0,
+    qty: 425,
+    entryPrice: 2174.0,
+    exitPrice: 2201.5,
+    zLevel: 2173.5,
+    stopLevel: 2161.0,
     setupTag: 'Bullish PICK · 5m OB',
     followedRules: true,
-    notes: 'Clean pullback into Z after 09:45 BOS. Exited near liquidity sweep.',
-    createdAt: '2026-12-14T10:12:00Z',
+    notes: 'Clean pullback into Z after 09:45 BOS. Pharma topped Sector Flow.',
+    createdAt: '2026-12-17T05:12:00Z',
   },
   {
     id: 'j-102',
-    fromDate: '2026-12-14',
-    toDate: '2026-12-14',
-    symbol: 'VEDL',
+    fromDate: '2026-12-17',
+    toDate: '2026-12-17',
+    symbol: 'INFY',
     side: 'SHORT',
-    qty: 1150,
-    entryPrice: 472.4,
-    exitPrice: 466.1,
-    zLevel: 472.5,
-    stopLevel: 475.2,
+    qty: 400,
+    entryPrice: 1114.2,
+    exitPrice: 1096.8,
+    zLevel: 1114.5,
+    stopLevel: 1121.0,
     setupTag: 'Bearish PICK · 5m OB',
     followedRules: true,
-    notes: 'Metals sector #1 laggard. Held below R1 with strong OI buildup.',
-    createdAt: '2026-12-14T11:24:00Z',
+    notes: 'IT Services #1 laggard. Held below R1 with strong short build-up.',
+    createdAt: '2026-12-17T06:24:00Z',
   },
   {
     id: 'j-103',
     fromDate: '2026-12-15',
     toDate: '2026-12-15',
-    symbol: 'INFY',
+    symbol: 'TCS',
     side: 'SHORT',
-    qty: 400,
-    entryPrice: 1924.0,
-    exitPrice: 1931.5,
-    zLevel: 1922.0,
-    stopLevel: 1931.0,
+    qty: 175,
+    entryPrice: 2540.0,
+    exitPrice: 2552.0,
+    zLevel: 2538.0,
+    stopLevel: 2551.5,
     setupTag: 'Sector Flow Continuation',
     followedRules: false,
-    notes: 'Entered late while IT was stabilizing; stopped out just above R1.',
+    notes: 'Entered late while IT bounced; stopped out right above R1.',
     createdAt: '2026-12-15T13:05:00Z',
   },
   {
     id: 'j-104',
     fromDate: '2026-12-15',
     toDate: '2026-12-16',
-    symbol: 'BAJFINANCE',
+    symbol: 'ICICIBANK',
     side: 'LONG',
-    qty: 125,
-    entryPrice: 6882.0,
-    exitPrice: 6968.0,
-    zLevel: 6880.0,
-    stopLevel: 6846.0,
+    qty: 700,
+    entryPrice: 1636.0,
+    exitPrice: 1658.5,
+    zLevel: 1635.0,
+    stopLevel: 1624.0,
     setupTag: 'Bullish PICK · 5m OB',
     followedRules: true,
-    notes: 'BTST swing from 5m OB base; Banking & Finance topped Sector Flow.',
+    notes: 'BTST swing from 5m OB base; Banking & Finance stayed strong.',
     createdAt: '2026-12-16T04:15:00Z',
   },
   {
@@ -743,10 +773,10 @@ export const DEFAULT_JOURNAL_ENTRIES: JournalEntry[] = [
     symbol: 'RELIANCE',
     side: 'LONG',
     qty: 500,
-    entryPrice: 1281.0,
-    exitPrice: 1295.4,
-    zLevel: 1280.5,
-    stopLevel: 1274.0,
+    entryPrice: 1236.0,
+    exitPrice: 1249.4,
+    zLevel: 1235.5,
+    stopLevel: 1229.0,
     setupTag: 'Liquidity Sweep + OB',
     followedRules: true,
     notes: 'Swept morning low then displaced through VWAP.',
@@ -756,16 +786,16 @@ export const DEFAULT_JOURNAL_ENTRIES: JournalEntry[] = [
     id: 'j-106',
     fromDate: '2026-12-09',
     toDate: '2026-12-09',
-    symbol: 'TATASTEEL',
+    symbol: 'GODREJPROP',
     side: 'SHORT',
-    qty: 5500,
-    entryPrice: 148.2,
-    exitPrice: 146.5,
-    zLevel: 148.3,
-    stopLevel: 149.1,
+    qty: 225,
+    entryPrice: 1905.0,
+    exitPrice: 1864.0,
+    zLevel: 1906.0,
+    stopLevel: 1922.0,
     setupTag: 'Bearish PICK · 5m OB',
     followedRules: true,
-    notes: 'Clean 1:2R on Metals weakness.',
+    notes: 'Clean 1:2R breakdown on Realty weakness.',
     createdAt: '2026-12-09T06:40:00Z',
   },
 ];

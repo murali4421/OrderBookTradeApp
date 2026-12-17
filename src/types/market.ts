@@ -60,6 +60,33 @@ export interface StockUniverseSeed {
   eventRisk?: string;
 }
 
+export interface LiveStockQuote {
+  symbol: string;
+  ltp: number;
+  prevClose: number;
+  open: number;
+  dayHigh: number;
+  dayLow: number;
+  volume: number;
+  pctChange: number;
+  sessionDate?: string;
+  candles: Candle[];
+}
+
+export interface MarketFeedResponse {
+  marketState: 'LIVE' | 'OFF';
+  statusLabel: string;
+  windowLabel: string;
+  istDate: string;
+  istTime: string;
+  sessionDate: string;
+  sourcePortal: string;
+  feedMode: 'NSE_LIVE' | 'NSE_LAST_SESSION' | 'LOCAL_SIM';
+  fetchedAt: string;
+  stockCount: number;
+  stocks: LiveStockQuote[];
+}
+
 export interface StockSetup {
   symbol: string;
   name: string;
@@ -94,6 +121,7 @@ export interface StockSetup {
   distanceToZPct: number;
   vwap: number;
   aboveVwap: boolean;
+  isLiveFeed?: boolean;
 }
 
 export interface SectorFlowItem {

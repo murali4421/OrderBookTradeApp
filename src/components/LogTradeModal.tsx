@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { FNO_UNIVERSE } from '../data/fnoUniverse';
+import { getIstMarketSchedule } from '../data/marketSchedule';
 import { JournalEntry } from '../types/market';
 
 interface LogTradeModalProps {
@@ -16,14 +17,14 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const today = '2026-12-16';
+  const today = getIstMarketSchedule().istDate;
   const [fromDate, setFromDate] = useState(today);
   const [toDate, setToDate] = useState(today);
-  const [symbol, setSymbol] = useState('HAL');
+  const [symbol, setSymbol] = useState('LUPIN');
   const [side, setSide] = useState<'LONG' | 'SHORT'>('LONG');
-  const [qty, setQty] = useState(150);
-  const [entryPrice, setEntryPrice] = useState(4460);
-  const [exitPrice, setExitPrice] = useState(4498);
+  const [qty, setQty] = useState(425);
+  const [entryPrice, setEntryPrice] = useState(2174);
+  const [exitPrice, setExitPrice] = useState(2202);
   const [zLevel, setZLevel] = useState<string>('');
   const [stopLevel, setStopLevel] = useState<string>('');
   const [setupTag, setSetupTag] = useState('Bullish PICK · 5m OB');
@@ -34,17 +35,17 @@ export const LogTradeModal: React.FC<LogTradeModalProps> = ({
     if (!isOpen) return;
     setFromDate(initialDraft?.fromDate || today);
     setToDate(initialDraft?.toDate || today);
-    setSymbol(initialDraft?.symbol || 'HAL');
+    setSymbol(initialDraft?.symbol || 'LUPIN');
     setSide(initialDraft?.side || 'LONG');
-    setQty(initialDraft?.qty || 150);
-    setEntryPrice(initialDraft?.entryPrice || 4460);
-    setExitPrice(initialDraft?.exitPrice || 4498);
+    setQty(initialDraft?.qty || 425);
+    setEntryPrice(initialDraft?.entryPrice || 2174);
+    setExitPrice(initialDraft?.exitPrice || 2202);
     setZLevel(initialDraft?.zLevel ? String(initialDraft.zLevel) : '');
     setStopLevel(initialDraft?.stopLevel ? String(initialDraft.stopLevel) : '');
     setSetupTag(initialDraft?.setupTag || 'Bullish PICK · 5m OB');
     setFollowedRules(initialDraft?.followedRules ?? true);
     setNotes(initialDraft?.notes || '');
-  }, [isOpen, initialDraft]);
+  }, [isOpen, initialDraft, today]);
 
   if (!isOpen) return null;
 

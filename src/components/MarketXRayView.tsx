@@ -70,12 +70,12 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
 
   // SVG Spectrum dimensions
   const SW = 920;
-  const SH = 250;
+  const SH = 276;
   const sPadL = 72;
   const sPadR = 72;
   const sPlotW = SW - sPadL - sPadR;
-  const zeroY = SH / 2;
-  const dotStepY = Math.min(13.5, (zeroY - 30) / Math.max(1, maxSideStack));
+  const zeroY = SH / 2 + 2;
+  const dotStepY = Math.min(13, (zeroY - 36) / Math.max(1, maxSideStack));
 
   // SVG Trajectory Flow dimensions
   const FW = 640;
@@ -103,7 +103,7 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Top: Whole-Market Spectrum Dot Map */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0D131A] p-4 sm:p-5">
+      <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0A0E15] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-3">
           <div>
             <h1 className="text-base font-display font-bold text-slate-900 dark:text-white">
@@ -116,10 +116,10 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
 
           <div className="flex items-center gap-3">
             <div className="hidden sm:flex items-center gap-4 text-xs font-mono tabular-nums">
-              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+              <span className="text-emerald-600 dark:text-[#00E599] font-semibold">
                 ▲ {bullCount} Bullish
               </span>
-              <span className="text-rose-600 dark:text-rose-400 font-semibold">
+              <span className="text-rose-600 dark:text-[#FF3B5C] font-semibold">
                 ▼ {bearCount} Bearish
               </span>
             </div>
@@ -128,7 +128,7 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
               value={sectorFilter}
               onChange={(e) => setSectorFilter(e.target.value)}
               aria-label="Filter Market X-Ray by sector"
-              className="px-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#070B10] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
+              className="px-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#05080D] border border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-slate-200"
             >
               <option value="ALL">All Sectors ({allStocks.length})</option>
               {sectors.map((s) => (
@@ -140,7 +140,7 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-[#070B10] p-3">
+        <div className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50 dark:bg-[#05080D] p-3">
           <div className="flex items-center justify-between text-xs font-mono mb-2 px-1">
             <span className="text-slate-500 dark:text-slate-400">
               {hovered
@@ -202,7 +202,7 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
               const inFilter =
                 sectorFilter === 'ALL' || stock.sector === sectorFilter;
               const isHovered = hovered?.symbol === stock.symbol;
-              const fill = isBull ? '#10B981' : isBear ? '#F43F5E' : '#64748B';
+              const fill = isBull ? '#00E599' : isBear ? '#FF3B5C' : '#64748B';
 
               return (
                 <g
