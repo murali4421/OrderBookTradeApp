@@ -4,6 +4,11 @@ import {
   TOTAL_SESSION_CANDLES,
   buildMarketSnapshot,
 } from './data/fnoUniverse';
+import {
+  fetchMarketFeedResilient,
+  fetchSingleStockResilient,
+  loadOfflineMarketCache,
+} from './data/liveFeedClient';
 import { getIstMarketSchedule } from './data/marketSchedule';
 import {
   ActiveView,
@@ -122,14 +127,18 @@ export default function App() {
       if (options.manual) setIsManualSyncing(true);
 
       try {
-        const url = options.force
-          ? '/api/nse/market?refresh=1'
-          : '/api/nse/market';
-        const res = await fetch(url, { cache: 'no-store' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as MarketFeedResponse;
+        const data = await fetchMarketFeedResilient({
+          force: options.force,
+          manual: options.manual,
+        });
         if (data && Array.isArray(data.stocks)) {
-          setLiveFeed(data);
+          setLiveFeed((prev) => {
+            // Preserve non-empty cached/previous snapshot if transient empty occurs outside 09:15-09:24 open
+            if (data.stocks.length === 0 && prev?.stocks?.length) {
+              return prev;
+            }
+            return data;
+          });
           if (data.stocks.length > 0) {
             const maxLen = Math.max(
               ...data.stocks.map((s) => s.candles?.length || 0),
@@ -140,9 +149,17 @@ export default function App() {
             }
           }
           setLastSyncedLabel(`${getIstMarketSchedule().istTime} IST`);
+        } else {
+          const offlineFallback = loadOfflineMarketCache();
+          if (offlineFallback) {
+            setLiveFeed((prev) => prev || offlineFallback);
+          }
         }
       } catch {
-        // Keep last valid live snapshot on transient network hiccup
+        const offlineFallback = loadOfflineMarketCache();
+        if (offlineFallback) {
+          setLiveFeed((prev) => prev || offlineFallback);
+        }
       } finally {
         fetchInFlightRef.current = false;
         setIsInitialLoading(false);
@@ -157,12 +174,7 @@ export default function App() {
     if (stockFetchInFlightRef.current) return;
     stockFetchInFlightRef.current = true;
     try {
-      const res = await fetch(`/api/nse/stock/${encodeURIComponent(symbol)}`, {
-        cache: 'no-store',
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { stock?: LiveStockQuote };
-      const freshStock = data.stock;
+      const freshStock = await fetchSingleStockResilient(symbol);
       if (!freshStock) return;
 
       setLiveFeed((prev) => {

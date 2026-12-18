@@ -138,7 +138,9 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
               ·
             </span>
             <span className="text-slate-600 dark:text-slate-300 font-mono tabular-nums">
-              {sourcePortal?.includes('nseindia')
+              {sourcePortal === 'offline-cache'
+                ? 'Offline Cache · Last NSE Session'
+                : sourcePortal?.includes('nseindia')
                 ? 'nseindia.in + tradingview.com'
                 : feedMode === 'LOCAL_SIM' && allStocks.length === 0
                 ? isLive

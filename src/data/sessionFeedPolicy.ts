@@ -1,5 +1,5 @@
-import { IstMarketSchedule } from './marketSchedule';
-import { LiveStockQuote } from '../types/market';
+import type { IstMarketSchedule } from './marketSchedule.ts';
+import type { LiveStockQuote } from '../types/market.ts';
 
 export interface SessionSelectionResult {
   marketState: 'LIVE' | 'OFF';

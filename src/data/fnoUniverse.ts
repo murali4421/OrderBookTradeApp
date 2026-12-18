@@ -1,4 +1,4 @@
-import {
+import type {
   Candle,
   JournalEntry,
   LiveStockQuote,
@@ -8,7 +8,7 @@ import {
   RuleStatus,
   SectorFlowItem,
   StockSetup,
-} from '../types/market';
+} from '../types/market.ts';
 
 export const TOTAL_SESSION_CANDLES = 75; // 09:15 to 15:25 (75 x 5m candles)
 

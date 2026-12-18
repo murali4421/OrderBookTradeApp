@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildLiveBridgeCandles, roundTick } from './src/data/fnoUniverse.ts';
@@ -8,6 +9,16 @@ import {
   isCandleCacheValidForSession,
   selectSessionQuotes,
 } from './src/data/sessionFeedPolicy.ts';
+import {
+  SYMBOL_REGEX,
+  TRADINGVIEW_SCAN_URL,
+  type TvScanRow,
+  buildTvMarketScanPayload,
+  buildTvSingleSymbolPayload,
+  formatIstDate,
+  formatIstTime,
+  parseTvQuote,
+} from './src/data/tvScanner.ts';
 import type { Candle, LiveStockQuote, MarketFeedResponse } from './src/types/market.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -19,8 +30,7 @@ const BROWSER_HEADERS = {
   Accept: 'application/json,text/plain,*/*',
 };
 
-const TRADINGVIEW_SCAN_URL = 'https://scanner.tradingview.com/india/scan';
-const SYMBOL_REGEX = /^[A-Z0-9&_-]{1,24}$/;
+const DISK_CACHE_PATH = path.join(os.tmpdir(), 'bullseye-last-market-cache.json');
 
 interface CandleCacheEntry {
   candles: Candle[];
@@ -46,32 +56,27 @@ const candleCache = new Map<string, CandleCacheEntry>();
 let backgroundCandleQueueRunning = false;
 let nsePortalBlockedUntilMs = 0;
 
-function formatIstTime(unixSeconds: number): string {
-  const d = new Date(unixSeconds * 1000);
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(d);
-  let hh = parts.find((p) => p.type === 'hour')?.value || '09';
-  if (hh === '24') hh = '00';
-  const mm = parts.find((p) => p.type === 'minute')?.value || '15';
-  return `${hh}:${mm}`;
+function readDiskMarketCache(): MarketFeedResponse | null {
+  try {
+    if (!fs.existsSync(DISK_CACHE_PATH)) return null;
+    const raw = fs.readFileSync(DISK_CACHE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as MarketFeedResponse;
+    if (parsed && Array.isArray(parsed.stocks) && parsed.stocks.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt disk cache
+  }
+  return null;
 }
 
-function formatIstDate(unixSeconds: number): string {
-  const d = new Date(unixSeconds * 1000);
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(d);
-  const y = parts.find((p) => p.type === 'year')?.value || '2026';
-  const m = parts.find((p) => p.type === 'month')?.value || '12';
-  const day = parts.find((p) => p.type === 'day')?.value || '17';
-  return `${y}-${m}-${day}`;
+function writeDiskMarketCache(payload: MarketFeedResponse): void {
+  if (!payload.stocks.length) return;
+  try {
+    fs.writeFileSync(DISK_CACHE_PATH, JSON.stringify(payload), 'utf-8');
+  } catch {
+    // ignore ephemeral disk errors
+  }
 }
 
 interface NseDirectRow {
@@ -164,115 +169,6 @@ async function tryFetchDirectNsePortal(): Promise<Map<string, NseDirectRow>> {
   return map;
 }
 
-interface TvScanRow {
-  s?: string;
-  d?: Array<string | number | null>;
-}
-
-const TV_COLUMNS = [
-  'name',
-  'description',
-  'close',
-  'change',
-  'change_abs',
-  'open',
-  'high',
-  'low',
-  'volume',
-  'sector',
-  'industry',
-  'ATR',
-  'VWAP',
-  'relative_volume_10d_calc',
-  'Value.Traded',
-  'market_cap_basic',
-  'Recommend.All',
-  'price_52_week_high',
-  'price_52_week_low',
-  'time',
-];
-
-function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
-  const d = row.d;
-  if (!Array.isArray(d) || d.length < 10) return null;
-
-  const symbol = String(d[0] || '').toUpperCase().trim();
-  if (!symbol || !SYMBOL_REGEX.test(symbol)) return null;
-
-  const name = String(d[1] || symbol).trim();
-  const ltp = Number(d[2]);
-  const pctChange = Number(d[3]);
-  const pointsChangeRaw = Number(d[4]);
-  const openRaw = Number(d[5]);
-  const highRaw = Number(d[6]);
-  const lowRaw = Number(d[7]);
-  const volumeRaw = Number(d[8]);
-
-  if (!Number.isFinite(ltp) || ltp <= 0 || !Number.isFinite(pctChange)) {
-    return null;
-  }
-
-  const pointsChange = Number.isFinite(pointsChangeRaw)
-    ? roundTick(pointsChangeRaw)
-    : roundTick(ltp - ltp / (1 + pctChange / 100));
-  const prevClose =
-    Math.abs(1 + pctChange / 100) > 0.001
-      ? roundTick(ltp - pointsChange)
-      : roundTick(ltp);
-  const open = Number.isFinite(openRaw) && openRaw > 0 ? roundTick(openRaw) : prevClose;
-  const dayHigh =
-    Number.isFinite(highRaw) && highRaw > 0 ? roundTick(highRaw) : Math.max(open, ltp);
-  const dayLow =
-    Number.isFinite(lowRaw) && lowRaw > 0 ? roundTick(lowRaw) : Math.min(open, ltp);
-  const volume = Number.isFinite(volumeRaw) && volumeRaw > 0 ? Math.round(volumeRaw) : 10000;
-
-  const sector = String(d[9] || 'Indian Equities').trim() || 'Indian Equities';
-  const industry = d[10] ? String(d[10]).trim() : undefined;
-  const atr = Number.isFinite(Number(d[11])) && Number(d[11]) > 0 ? Number(d[11]) : undefined;
-  const vwap = Number.isFinite(Number(d[12])) && Number(d[12]) > 0 ? Number(d[12]) : undefined;
-  const relativeVolume =
-    Number.isFinite(Number(d[13])) && Number(d[13]) > 0 ? Number(d[13]) : undefined;
-  const valueTraded =
-    Number.isFinite(Number(d[14])) && Number(d[14]) > 0 ? Number(d[14]) : undefined;
-  const marketCap =
-    Number.isFinite(Number(d[15])) && Number(d[15]) > 0 ? Number(d[15]) : undefined;
-  const techRating =
-    d[16] !== null && Number.isFinite(Number(d[16])) ? Number(d[16]) : undefined;
-  const high52W =
-    Number.isFinite(Number(d[17])) && Number(d[17]) > 0 ? Number(d[17]) : undefined;
-  const low52W =
-    Number.isFinite(Number(d[18])) && Number(d[18]) > 0 ? Number(d[18]) : undefined;
-  const rawTime = Number(d[19]);
-  const sessionDate =
-    Number.isFinite(rawTime) && rawTime > 0 ? formatIstDate(rawTime) : undefined;
-
-  return {
-    symbol,
-    name,
-    sector,
-    industry,
-    ltp: roundTick(ltp),
-    prevClose,
-    open,
-    dayHigh,
-    dayLow,
-    volume,
-    pctChange: Number(pctChange.toFixed(2)),
-    pointsChange,
-    atr,
-    vwap,
-    relativeVolume,
-    valueTraded,
-    marketCap,
-    techRating,
-    high52W,
-    low52W,
-    sessionDate,
-    candles: [],
-    hasRealIntradayCandles: false,
-  };
-}
-
 /**
  * Dynamically reads live NSE India all-stocks & sectors from TradingView's
  * India Market Movers scanner (`stocks-india/market-movers-all-stocks`),
@@ -280,7 +176,7 @@ function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
  */
 async function fetchTradingViewIndiaStocks(limit = 100): Promise<LiveStockQuote[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 6500);
   try {
     const res = await fetch(TRADINGVIEW_SCAN_URL, {
       method: 'POST',
@@ -290,21 +186,7 @@ async function fetchTradingViewIndiaStocks(limit = 100): Promise<LiveStockQuote[
         Origin: 'https://www.tradingview.com',
         Referer: 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/',
       },
-      body: JSON.stringify({
-        filter: [
-          { left: 'exchange', operation: 'equal', right: 'NSE' },
-          { left: 'type', operation: 'equal', right: 'stock' },
-          { left: 'is_primary', operation: 'equal', right: true },
-          { left: 'close', operation: 'greater', right: 15 },
-          { left: 'volume', operation: 'greater', right: 50000 },
-        ],
-        options: { lang: 'en' },
-        markets: ['india'],
-        symbols: { query: { types: [] }, tickers: [] },
-        columns: TV_COLUMNS,
-        sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
-        range: [0, limit],
-      }),
+      body: JSON.stringify(buildTvMarketScanPayload(limit)),
       signal: controller.signal,
     });
 
@@ -331,7 +213,7 @@ async function fetchTradingViewIndiaStocks(limit = 100): Promise<LiveStockQuote[
 async function fetchSingleTvQuote(symbol: string): Promise<LiveStockQuote | null> {
   if (!SYMBOL_REGEX.test(symbol)) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+  const timer = setTimeout(() => controller.abort(), 4500);
   try {
     const res = await fetch(TRADINGVIEW_SCAN_URL, {
       method: 'POST',
@@ -341,10 +223,7 @@ async function fetchSingleTvQuote(symbol: string): Promise<LiveStockQuote | null
         Origin: 'https://www.tradingview.com',
         Referer: 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/',
       },
-      body: JSON.stringify({
-        symbols: { tickers: [`NSE:${symbol}`] },
-        columns: TV_COLUMNS,
-      }),
+      body: JSON.stringify(buildTvSingleSymbolPayload(symbol)),
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -582,12 +461,14 @@ async function fetchLiveMarketSnapshot(): Promise<MarketFeedResponse> {
   });
 
   // Only reuse previous payload on transient upstream empty if it matches current live session rules
+  const diskFallback = !feedCache.payload ? readDiskMarketCache() : null;
+  const reusablePayload = feedCache.payload || diskFallback;
   const canReuseCached =
     merged.length === 0 &&
-    Boolean(feedCache.payload?.stocks?.length) &&
-    (!schedule.isMarketLive || feedCache.payload?.sessionDate === schedule.istDate);
+    Boolean(reusablePayload?.stocks?.length) &&
+    (!schedule.isMarketLive || reusablePayload?.sessionDate === schedule.istDate);
   const candidateQuotes = canReuseCached
-    ? feedCache.payload?.stocks || []
+    ? reusablePayload?.stocks || []
     : merged;
 
   const sessionResult = selectSessionQuotes(candidateQuotes, schedule);
@@ -609,25 +490,43 @@ async function fetchLiveMarketSnapshot(): Promise<MarketFeedResponse> {
     sessionResult.sessionDate
   );
 
-  const enrichedStocks = sessionResult.stocks.map((q) =>
+  let enrichedStocks = sessionResult.stocks.map((q) =>
     enrichQuoteWithCachedCandles(q, sessionResult.sessionDate)
   );
+  let resolvedMarketState = sessionResult.marketState;
+  let resolvedStatusLabel = sessionResult.statusLabel;
+  let resolvedSessionDate = sessionResult.sessionDate;
+  let resolvedFeedMode = sessionResult.feedMode;
+  let resolvedSourcePortal =
+    nseDirectMap.size > 0
+      ? 'https://www.nseindia.in'
+      : 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/';
+
+  // If upstream is completely offline (0 quotes fetched), serve last saved offline disk snapshot
+  if (enrichedStocks.length === 0 && merged.length === 0 && diskFallback?.stocks?.length) {
+    enrichedStocks = diskFallback.stocks.map((q) =>
+      enrichQuoteWithCachedCandles(q, diskFallback.sessionDate)
+    );
+    resolvedMarketState = schedule.status;
+    resolvedStatusLabel = schedule.isMarketLive
+      ? 'OFFLINE CACHE · LAST SESSION DATA'
+      : 'MARKET CLOSED · OFFLINE CLOSING DATA';
+    resolvedSessionDate = diskFallback.sessionDate || schedule.istDate;
+    resolvedFeedMode = 'NSE_LAST_SESSION';
+    resolvedSourcePortal = 'offline-cache';
+  }
+
   const sectorSet = new Set(enrichedStocks.map((s) => s.sector));
 
-  const hasDirectNse = nseDirectMap.size > 0;
-  const sourcePortal = hasDirectNse
-    ? 'https://www.nseindia.in'
-    : 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/';
-
   return {
-    marketState: sessionResult.marketState,
-    statusLabel: sessionResult.statusLabel,
+    marketState: resolvedMarketState,
+    statusLabel: resolvedStatusLabel,
     windowLabel: schedule.windowLabel,
     istDate: schedule.istDate,
     istTime: schedule.istTime,
-    sessionDate: sessionResult.sessionDate,
-    sourcePortal,
-    feedMode: sessionResult.feedMode,
+    sessionDate: resolvedSessionDate,
+    sourcePortal: resolvedSourcePortal,
+    feedMode: resolvedFeedMode,
     fetchedAt: new Date().toISOString(),
     stockCount: enrichedStocks.length,
     sectorCount: sectorSet.size,
@@ -682,7 +581,11 @@ async function getMarketFeed(forceRefresh = false): Promise<MarketFeedResponse> 
 
   feedCache.inFlight = fetchLiveMarketSnapshot()
     .then((payload) => {
-      if (payload.stockCount > 0 || schedule.isMarketLive) {
+      if (payload.stockCount > 0) {
+        feedCache.payload = payload;
+        feedCache.fetchedAtMs = Date.now();
+        writeDiskMarketCache(payload);
+      } else if (!feedCache.payload && schedule.isMarketLive) {
         feedCache.payload = payload;
         feedCache.fetchedAtMs = Date.now();
       }
@@ -846,6 +749,9 @@ export class ErrorOverlay extends HTMLElement {}
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    app.use('/api', (_req: Request, res: Response) => {
+      res.status(404).json({ error: 'API route not found' });
+    });
     app.use(express.static(distDir));
     app.get('*', (_req: Request, res: Response) => {
       const indexFile = path.join(distDir, 'index.html');
