@@ -13,6 +13,11 @@ import {
   buildTvSearchPayloads,
   mergeExchangeQuotes,
 } from './tvScanner';
+import {
+  decodeYahooPricingMessage,
+  fromYahooTicker,
+  toYahooTicker,
+} from './yahooRealtimeSocket';
 import { LiveStockQuote, LiveTickUpdate } from '../types/market';
 
 function makeDynamicQuotes(): LiveStockQuote[] {
@@ -274,4 +279,23 @@ test('buildMarketSnapshot honors live targetSessionCandles and historical 5m rep
   assert.equal(replaySnap.allStocks[0].candles.length, 5);
   assert.equal(replaySnap.allStocks[0].candles[4].time, '09:35');
   assert.equal(replaySnap.allStocks[0].ltp, replaySnap.allStocks[0].candles[4].close);
+});
+
+test('decodeYahooPricingMessage and ticker helpers decode live NSE/BSE WebSocket frames', () => {
+  assert.equal(toYahooTicker('NSE:RELIANCE'), 'RELIANCE.NS');
+  assert.equal(toYahooTicker('BSE:SBIN'), 'SBIN.BO');
+  assert.equal(toYahooTicker('INFY'), 'INFY.NS');
+  assert.equal(fromYahooTicker('RELIANCE.NS'), 'RELIANCE');
+  assert.equal(fromYahooTicker('SBIN.BO'), 'SBIN');
+
+  const sampleB64 =
+    'CgtSRUxJQU5DRS5OUxUzU51EGKCLyvnQaCoDTlNJMAg4AUVIMJY/SI7OwANlgJlpQbABMtgBBPUCgJlpQf0CSDCWPw==';
+  const tick = decodeYahooPricingMessage(sampleB64, 1797571298000);
+  assert.ok(tick);
+  assert.equal(tick.symbol, 'RELIANCE');
+  assert.equal(tick.ltp, 1258.6);
+  assert.equal(tick.pctChange, 1.17);
+  assert.equal(tick.pointsChange, 14.6);
+  assert.equal(tick.volume, 3675015);
+  assert.equal(tick.timestampMs, 1797571298000);
 });

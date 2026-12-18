@@ -1,7 +1,7 @@
 import { buildLiveBridgeCandles } from './fnoUniverse.ts';
 import { getIstMarketSchedule } from './marketSchedule.ts';
 import { selectSessionQuotes } from './sessionFeedPolicy.ts';
-import { TvRealtimeStream } from './tvRealtimeSocket.ts';
+import { YahooRealtimeStream } from './yahooRealtimeSocket.ts';
 import {
   SYMBOL_REGEX,
   TRADINGVIEW_SCAN_URL,
@@ -392,8 +392,9 @@ export interface LiveTickSubscription {
 
 /**
  * Connects to the real-time millisecond tick stream:
- * uses backend SSE `/api/nse/stream` when available, or opens TradingView's
- * public WebSocket directly in the browser on static production hosts.
+ * uses backend SSE `/api/nse/stream` when available, or opens Yahoo Finance's
+ * browser-origin-safe WebSocket (`wss://streamer.finance.yahoo.com/`) directly
+ * on static production hosts such as Azure Static Web Apps.
  */
 export function subscribeLiveTickStream(
   initialSymbols: string[],
@@ -401,21 +402,115 @@ export function subscribeLiveTickStream(
 ): LiveTickSubscription {
   let closed = false;
   let eventSource: EventSource | null = null;
-  let wsStream: TvRealtimeStream | null = null;
-  let currentSymbols = initialSymbols.slice(0, 1800);
+  let openTimer: ReturnType<typeof setTimeout> | null = null;
+  let deltaPollTimer: ReturnType<typeof setInterval> | null = null;
+  let deltaPollInFlight = false;
+  let wsStream: YahooRealtimeStream | null = null;
+  let currentSymbols = initialSymbols.slice(0, 2000);
+
+  const pollTopScannerTicks = async () => {
+    if (closed || deltaPollInFlight) return;
+    deltaPollInFlight = true;
+    try {
+      const res = await fetch(TRADINGVIEW_SCAN_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain;charset=UTF-8',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          filter: [
+            { left: 'exchange', operation: 'in_range', right: ['NSE', 'BSE'] },
+            { left: 'type', operation: 'in_range', right: ['stock', 'dr', 'fund'] },
+          ],
+          options: { lang: 'en' },
+          markets: ['india'],
+          symbols: { query: { types: [] }, tickers: [] },
+          columns: ['name', 'close', 'change', 'change_abs', 'volume', 'high', 'low'],
+          sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
+          range: [0, 350],
+        }),
+      });
+      if (!res.ok || closed) return;
+      const json = (await res.json()) as { data?: TvScanRow[] };
+      const nowMs = Date.now();
+      const ticks: LiveTickUpdate[] = [];
+      for (const row of json.data || []) {
+        const d = row.d;
+        if (!Array.isArray(d) || d.length < 4) continue;
+        const sym = String(d[0] || '').toUpperCase().trim();
+        const ltp = Number(d[1]);
+        if (!sym || !Number.isFinite(ltp) || ltp <= 0) continue;
+        const chp = Number(d[2]);
+        const ch = Number(d[3]);
+        const vol = Number(d[4]);
+        const hi = Number(d[5]);
+        const lo = Number(d[6]);
+        ticks.push({
+          symbol: sym,
+          ltp,
+          pctChange: Number.isFinite(chp) ? Number(chp.toFixed(2)) : undefined,
+          pointsChange: Number.isFinite(ch) ? ch : undefined,
+          volume: Number.isFinite(vol) && vol > 0 ? Math.round(vol) : undefined,
+          dayHigh: Number.isFinite(hi) && hi > 0 ? hi : undefined,
+          dayLow: Number.isFinite(lo) && lo > 0 ? lo : undefined,
+          timestampMs: nowMs,
+        });
+      }
+      if (ticks.length > 0 && !closed) {
+        onTicks(ticks);
+      }
+    } catch {
+      // ignore transient fast-poll error
+    } finally {
+      deltaPollInFlight = false;
+    }
+  };
 
   const startDirectWs = () => {
     if (closed || wsStream) return;
-    wsStream = new TvRealtimeStream((ticks) => {
+    wsStream = new YahooRealtimeStream((ticks) => {
       if (!closed) onTicks(ticks);
     });
     wsStream.start(currentSymbols);
+
+    // Supplement Yahoo WebSocket with a 3s top-movers CORS scan for symbols Yahoo doesn't stream
+    if (!deltaPollTimer) {
+      deltaPollTimer = setInterval(() => {
+        void pollTopScannerTicks();
+      }, 3000);
+    }
   };
 
   if (Date.now() >= backendUnavailableUntilMs && typeof EventSource !== 'undefined') {
     try {
+      let sseOpened = false;
       eventSource = new EventSource('/api/nse/stream');
+      openTimer = setTimeout(() => {
+        if (!sseOpened && !closed) {
+          backendUnavailableUntilMs = Date.now() + BACKEND_COOLDOWN_MS;
+          if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+          }
+          startDirectWs();
+        }
+      }, 2500);
+
+      eventSource.onopen = () => {
+        sseOpened = true;
+        if (openTimer) {
+          clearTimeout(openTimer);
+          openTimer = null;
+        }
+      };
+
       eventSource.addEventListener('ticks', (ev) => {
+        sseOpened = true;
+        if (openTimer) {
+          clearTimeout(openTimer);
+          openTimer = null;
+        }
         if (closed) return;
         try {
           const parsed = JSON.parse((ev as MessageEvent).data) as LiveTickUpdate[];
@@ -426,7 +521,15 @@ export function subscribeLiveTickStream(
           // ignore malformed SSE chunk
         }
       });
+
       eventSource.onerror = () => {
+        if (openTimer) {
+          clearTimeout(openTimer);
+          openTimer = null;
+        }
+        if (!sseOpened) {
+          backendUnavailableUntilMs = Date.now() + BACKEND_COOLDOWN_MS;
+        }
         if (eventSource) {
           eventSource.close();
           eventSource = null;
@@ -442,13 +545,21 @@ export function subscribeLiveTickStream(
 
   return {
     updateSymbols: (symbols: string[]) => {
-      currentSymbols = symbols.slice(0, 1800);
+      currentSymbols = symbols.slice(0, 2000);
       if (wsStream) {
         wsStream.setSymbols(currentSymbols);
       }
     },
     close: () => {
       closed = true;
+      if (openTimer) {
+        clearTimeout(openTimer);
+        openTimer = null;
+      }
+      if (deltaPollTimer) {
+        clearInterval(deltaPollTimer);
+        deltaPollTimer = null;
+      }
       if (eventSource) {
         eventSource.close();
         eventSource = null;
