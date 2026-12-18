@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getIstMarketSchedule } from './marketSchedule';
+import {
+  getIstMarketSchedule,
+  getIstSessionCandleCount,
+} from './marketSchedule';
 
 test('getIstMarketSchedule enforces 09:15 AM to 04:30 PM IST weekday window', () => {
   // Thursday 2026-12-17 at 09:14 IST (= 03:44 UTC) -> OFF
@@ -30,4 +33,21 @@ test('getIstMarketSchedule enforces 09:15 AM to 04:30 PM IST weekday window', ()
   assert.equal(weekend.isWeekday, false);
   assert.equal(weekend.isMarketLive, false);
   assert.equal(weekend.status, 'OFF');
+});
+
+test('getIstSessionCandleCount tracks exact 5m IST session progress and returns 75 when closed', () => {
+  // Friday 2026-12-18 10:34 IST (= 05:04 UTC) -> 79 mins after 09:15 -> 16 candles (up to 10:30 bar)
+  const midMorning = getIstMarketSchedule(new Date('2026-12-18T05:04:00Z'));
+  assert.equal(getIstSessionCandleCount(midMorning, 'LIVE'), 16);
+
+  // Market open 09:16 IST (= 03:46 UTC) -> 1 candle (09:15 bar)
+  const openMinute = getIstMarketSchedule(new Date('2026-12-18T03:46:00Z'));
+  assert.equal(getIstSessionCandleCount(openMinute, 'LIVE'), 1);
+
+  // Post-15:30 IST (= 10:05 UTC = 15:35 IST) -> 75 full-day candles
+  const postClose = getIstMarketSchedule(new Date('2026-12-18T10:05:00Z'));
+  assert.equal(getIstSessionCandleCount(postClose, 'LIVE'), 75);
+
+  // Weekday holiday -> effectiveMarketState OFF returns 75 closing candles
+  assert.equal(getIstSessionCandleCount(midMorning, 'OFF'), 75);
 });

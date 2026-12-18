@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import { SectorFlowItem, StockSetup } from '../types/market';
 import {
-  TOTAL_SESSION_CANDLES,
   buildSpectrumStacks,
   formatCandleTime,
 } from '../data/fnoUniverse';
@@ -78,11 +77,17 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
 }) => {
   const [hoveredDot, setHoveredDot] = useState<StockSetup | null>(null);
 
-  const effectiveMax = Math.max(18, maxSessionCandles || TOTAL_SESSION_CANDLES);
-  const clampedCount = Math.min(effectiveMax, Math.max(12, candleCount));
-  const sessionTime =
-    allStocks[0]?.candles[Math.min(clampedCount - 1, (allStocks[0]?.candles.length || 1) - 1)]
-      ?.time || formatCandleTime(Math.max(0, clampedCount - 1));
+  const isLive = marketState === 'LIVE';
+  const effectiveMax = Math.max(1, maxSessionCandles || 1);
+  const clampedCount = Math.min(effectiveMax, Math.max(1, candleCount));
+  const isReplayActive = clampedCount < effectiveMax;
+  const replayCandleTime = formatCandleTime(Math.max(0, clampedCount - 1));
+  const sessionTime = isReplayActive
+    ? replayCandleTime
+    : isLive
+    ? istTime.slice(0, 5)
+    : allStocks[0]?.candles[Math.min(clampedCount - 1, (allStocks[0]?.candles.length || 1) - 1)]
+        ?.time || replayCandleTime;
 
   const spectrumSample = useMemo(() => {
     if (allStocks.length <= 160) return allStocks;
@@ -118,7 +123,6 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
 
   const bucketCount = 33;
   const zeroBucket = 16;
-  const isLive = marketState === 'LIVE';
 
   return (
     <section className="space-y-3">
@@ -258,7 +262,9 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
               <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0">
                 {hoveredDot
                   ? `${hoveredDot.symbol} ₹${hoveredDot.ltp.toFixed(1)} · ${hoveredDot.pctChange >= 0 ? '+' : ''}${hoveredDot.pctChange.toFixed(2)}%`
-                  : `09:15 → ${sessionTime} IST${isLive ? '' : ' (Close)'}`}
+                  : `09:15 → ${sessionTime} IST${
+                      isReplayActive ? ' (Replay)' : isLive ? '' : ' (Close)'
+                    }`}
               </span>
             </div>
 
@@ -433,17 +439,18 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
               </span>
               <input
                 type="range"
-                min={12}
+                min={1}
                 max={effectiveMax}
                 value={clampedCount}
+                disabled={effectiveMax <= 1}
                 onChange={(e) => onCandleCountChange(Number(e.target.value))}
                 aria-label="Replay intraday 5-minute session time"
-                className="w-24 sm:w-32 accent-emerald-500 cursor-pointer"
+                className="w-24 sm:w-32 accent-emerald-500 cursor-pointer disabled:opacity-50"
               />
               <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200 w-16">
                 {sessionTime} IST
               </span>
-              {clampedCount < effectiveMax && (
+              {isReplayActive && (
                 <button
                   type="button"
                   onClick={() => onCandleCountChange(effectiveMax)}

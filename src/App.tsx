@@ -13,7 +13,10 @@ import {
   searchMarketSymbolResilient,
   subscribeLiveTickStream,
 } from './data/liveFeedClient';
-import { getIstMarketSchedule } from './data/marketSchedule';
+import {
+  getIstMarketSchedule,
+  getIstSessionCandleCount,
+} from './data/marketSchedule';
 import {
   ActiveView,
   JournalEntry,
@@ -77,7 +80,9 @@ export default function App() {
   const searchedStocksMapRef = useRef<Map<string, LiveStockQuote>>(new Map());
 
   // Market terminal state
-  const [candleCount, setCandleCount] = useState(TOTAL_SESSION_CANDLES);
+  const [candleCount, setCandleCount] = useState(() =>
+    getIstSessionCandleCount(getIstMarketSchedule())
+  );
   const userScrubbedRef = useRef(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -173,12 +178,16 @@ export default function App() {
             return mergedPayload;
           });
           if (mergedPayload.stocks.length > 0) {
-            const maxLen = Math.max(
-              ...mergedPayload.stocks.map((s) => s.candles?.length || 0),
-              12
+            const feedCandleMax = Math.max(
+              0,
+              ...mergedPayload.stocks.map((s) => s.candles?.length || 0)
+            );
+            const liveMax = getIstSessionCandleCount(
+              getIstMarketSchedule(),
+              mergedPayload.marketState
             );
             if (!userScrubbedRef.current) {
-              setCandleCount(maxLen);
+              setCandleCount(Math.max(1, feedCandleMax, liveMax));
             }
           }
           setLastSyncedLabel(`${getIstMarketSchedule().istTime} IST`);
@@ -263,22 +272,40 @@ export default function App() {
     }
   }, [selectedSymbol, fetchSelectedStockDetails]);
 
+  const liveIstCandleCount = useMemo(
+    () => getIstSessionCandleCount(schedule, liveFeed?.marketState),
+    [schedule, liveFeed?.marketState]
+  );
+
   const maxSessionCandles = useMemo(() => {
-    if (!liveFeed?.stocks?.length) return TOTAL_SESSION_CANDLES;
-    return Math.max(
-      18,
-      ...liveFeed.stocks.map((s) => s.candles?.length || 0)
-    );
-  }, [liveFeed]);
+    const feedMax = liveFeed?.stocks?.length
+      ? Math.max(0, ...liveFeed.stocks.map((s) => s.candles?.length || 0))
+      : 0;
+    return Math.max(1, liveIstCandleCount, feedMax);
+  }, [liveFeed, liveIstCandleCount]);
+
+  // Keep replay slider pinned to Latest live IST bar unless user scrubbed backward
+  useEffect(() => {
+    if (!userScrubbedRef.current) {
+      setCandleCount(maxSessionCandles);
+    }
+  }, [maxSessionCandles]);
 
   const [snapshot, setSnapshot] = useState<MarketSnapshotData>(() =>
     buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, [])
   );
 
-  // Rebuild snapshot when full feed refreshes or replay scrubber moves
+  // Rebuild snapshot when full feed refreshes, replay scrubber moves, or IST 5m bar rolls
   useEffect(() => {
-    setSnapshot(buildMarketSnapshot(candleCount, 0, liveFeed?.stocks || null));
-  }, [candleCount, liveFeed]);
+    setSnapshot(
+      buildMarketSnapshot(
+        candleCount,
+        0,
+        liveFeed?.stocks || null,
+        maxSessionCandles
+      )
+    );
+  }, [candleCount, liveFeed, maxSessionCandles]);
 
   // Live on-demand symbol lookup: if user searches a stock not in the loaded feed,
   // search live NSE/BSE market directly and inject it or show "Not found searched symbol".

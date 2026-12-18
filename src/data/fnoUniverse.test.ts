@@ -259,3 +259,19 @@ test('buildTvAllIndiaScanPayload and buildTvSearchPayloads cover all NSE/BSE pag
   const tickerPayload = payloads[0] as { symbols?: { tickers?: string[] } };
   assert.deepEqual(tickerPayload.symbols?.tickers, ['NSE:MRF', 'BSE:MRF']);
 });
+
+test('buildMarketSnapshot honors live targetSessionCandles and historical 5m replay slicing', () => {
+  const quotes = makeDynamicQuotes().map((q) => ({ ...q, candles: [] }));
+
+  // Simulate 10:34 IST (16 live 5m candles): Latest uses exact live LTP
+  const liveSnap = buildMarketSnapshot(16, 0, quotes, 16);
+  assert.equal(liveSnap.allStocks[0].candles.length, 16);
+  assert.equal(liveSnap.allStocks[0].ltp, quotes[0].ltp);
+  assert.equal(liveSnap.allStocks[0].candles[15].time, '10:30');
+
+  // Replaying earlier bar (candle 5 = 09:35 IST) updates candle slice and historical price
+  const replaySnap = buildMarketSnapshot(5, 0, quotes, 16);
+  assert.equal(replaySnap.allStocks[0].candles.length, 5);
+  assert.equal(replaySnap.allStocks[0].candles[4].time, '09:35');
+  assert.equal(replaySnap.allStocks[0].ltp, replaySnap.allStocks[0].candles[4].close);
+});

@@ -78,3 +78,28 @@ export function getIstMarketSchedule(now: Date = new Date()): IstMarketSchedule 
     windowLabel: '09:15 AM – 4:30 PM IST',
   };
 }
+
+export const EQUITY_CLOSE_MINUTES = 15 * 60 + 30; // 15:30 IST (75 x 5m candles: 09:15..15:25)
+export const SESSION_5M_CANDLE_TOTAL = 75;
+
+/**
+ * Returns the exact number of 5-minute intraday candles (1..75) that have
+ * occurred up to the current IST time when the session is live, or 75 when
+ * post-15:30 IST / market closed.
+ */
+export function getIstSessionCandleCount(
+  schedule: IstMarketSchedule = getIstMarketSchedule(),
+  effectiveMarketState?: 'LIVE' | 'OFF'
+): number {
+  const isClosed =
+    effectiveMarketState === 'OFF' ||
+    !schedule.isMarketLive ||
+    schedule.minutesSinceMidnight >= EQUITY_CLOSE_MINUTES;
+
+  if (isClosed) {
+    return SESSION_5M_CANDLE_TOTAL;
+  }
+
+  const elapsedMins = Math.max(0, schedule.minutesSinceMidnight - MARKET_OPEN_MINUTES);
+  return Math.min(SESSION_5M_CANDLE_TOTAL, Math.max(1, Math.floor(elapsedMins / 5) + 1));
+}

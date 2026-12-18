@@ -1,3 +1,7 @@
+import {
+  getIstMarketSchedule,
+  getIstSessionCandleCount,
+} from './marketSchedule.ts';
 import type {
   BiasSide,
   Candle,
@@ -51,8 +55,9 @@ function createRng(seed: number) {
  */
 export function buildLiveBridgeCandles(
   quote: Pick<LiveStockQuote, 'symbol' | 'open' | 'dayHigh' | 'dayLow' | 'ltp' | 'volume'>,
-  count = 48
+  count?: number
 ): Candle[] {
+  const targetCount = Math.max(1, count ?? getIstSessionCandleCount());
   const openP = quote.open > 0 ? quote.open : quote.ltp;
   const ltp = quote.ltp > 0 ? quote.ltp : openP;
   const hi = Math.max(openP, ltp, quote.dayHigh || ltp);
@@ -60,18 +65,18 @@ export function buildLiveBridgeCandles(
   const span = Math.max(0.05, hi - lo);
   const isBull = ltp >= openP;
   const rng = createRng(hashString(quote.symbol));
-  const avgVol = Math.max(100, Math.round((quote.volume || 50000) / Math.max(1, count)));
+  const avgVol = Math.max(100, Math.round((quote.volume || 50000) / Math.max(1, targetCount)));
 
   const candles: Candle[] = [];
   let prev = openP;
-  const extremeIdx = Math.max(4, Math.min(count - 5, Math.floor(count * 0.42)));
+  const extremeIdx = Math.max(1, Math.min(targetCount - 2, Math.floor(targetCount * 0.42)));
 
-  for (let i = 0; i < count; i++) {
-    const t = (i + 1) / count;
+  for (let i = 0; i < targetCount; i++) {
+    const t = (i + 1) / targetCount;
     let target = openP + (ltp - openP) * t;
-    if (i === extremeIdx) {
+    if (targetCount > 3 && i === extremeIdx) {
       target = isBull ? lo + span * 0.08 : hi - span * 0.08;
-    } else if (i === count - 1) {
+    } else if (i === targetCount - 1) {
       target = ltp;
     } else {
       target += (rng() - 0.5) * span * 0.16;
@@ -79,7 +84,7 @@ export function buildLiveBridgeCandles(
     target = Math.max(lo, Math.min(hi, target));
 
     const o = roundTick(prev);
-    const c = i === count - 1 ? roundTick(ltp) : roundTick(target);
+    const c = i === targetCount - 1 ? roundTick(ltp) : roundTick(target);
     const wick = span * (0.04 + rng() * 0.06);
     const h = roundTick(Math.min(hi, Math.max(o, c) + wick));
     const l = roundTick(Math.max(lo, Math.min(o, c) - wick));
@@ -104,11 +109,11 @@ export function detectOrderBlock(
   isBull: boolean
 ): OrderBlockZone {
   const n = candles.length;
-  const completedCount = Math.max(4, n - 1);
+  const completedCount = Math.max(1, n > 1 ? n - 1 : 1);
 
-  let bestObIndex = Math.max(1, Math.min(completedCount - 1, completedCount - 10));
+  let bestObIndex = Math.max(0, Math.min(n - 1, completedCount - 10));
   let bestScore = -Infinity;
-  let bosIndex = Math.min(completedCount - 1, bestObIndex + 2);
+  let bosIndex = Math.min(n - 1, bestObIndex + 2);
   let bosLevel = isBull ? candles[bestObIndex].high : candles[bestObIndex].low;
 
   const startScan = Math.min(4, Math.max(1, completedCount - 4));
@@ -183,10 +188,10 @@ export function detectOrderBlock(
   );
 
   const stepZones: PriceZoneBand[] = [];
-  const earlyIdx = Math.max(1, Math.floor(bestObIndex * 0.3));
-  const midIdx = Math.max(earlyIdx + 2, Math.floor(bestObIndex * 0.65));
-  const earlyCandle = candles[Math.min(earlyIdx, candles.length - 1)];
-  const midCandle = candles[Math.min(midIdx, candles.length - 1)];
+  const earlyIdx = Math.min(n - 1, Math.max(0, Math.floor(bestObIndex * 0.3)));
+  const midIdx = Math.min(n - 1, Math.max(earlyIdx, Math.floor(bestObIndex * 0.65)));
+  const earlyCandle = candles[earlyIdx];
+  const midCandle = candles[midIdx];
 
   if (isBull) {
     stepZones.push({
@@ -271,7 +276,8 @@ function estimateNseLotSize(ltp: number): number {
 export function buildMarketSnapshot(
   candleCount = TOTAL_SESSION_CANDLES,
   _tickStep = 0,
-  liveQuotes?: LiveStockQuote[] | Record<string, LiveStockQuote> | null
+  liveQuotes?: LiveStockQuote[] | Record<string, LiveStockQuote> | null,
+  targetSessionCandles?: number
 ): {
   bullishBoard: StockSetup[];
   bearishBoard: StockSetup[];
@@ -297,6 +303,10 @@ export function buildMarketSnapshot(
     ...quoteList.map((q) => q.valueTraded || q.ltp * q.volume || 1),
     1
   );
+  const liveSessionCandles = Math.max(
+    1,
+    targetSessionCandles ?? getIstSessionCandleCount(getIstMarketSchedule())
+  );
 
   const rawSetups: StockSetup[] = quoteList
     .filter((q) => q && q.symbol && q.ltp > 0)
@@ -304,11 +314,11 @@ export function buildMarketSnapshot(
       const sourceCandles =
         live.candles && live.candles.length >= 4
           ? live.candles
-          : buildLiveBridgeCandles(live);
+          : buildLiveBridgeCandles(live, liveSessionCandles);
 
       const sliceCount = Math.min(
         sourceCandles.length,
-        Math.max(12, candleCount)
+        Math.max(1, candleCount)
       );
       const candles = sourceCandles.slice(0, sliceCount).map((c, cIdx) => ({
         ...c,
