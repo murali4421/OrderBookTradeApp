@@ -495,6 +495,8 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
   const [sortMode, setSortMode] = useState<SortMode>('rank');
   const [hoveredSymbol, setHoveredSymbol] = useState<string | null>(null);
   const [spotlightIdx, setSpotlightIdx] = useState(0);
+  const [bullLimit, setBullLimit] = useState(40);
+  const [bearLimit, setBearLimit] = useState(40);
 
   const universeList = useMemo(
     () =>
@@ -504,13 +506,23 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
     [allStocks, bullishBoard, bearishBoard]
   );
 
-  // Funnel list: all F&O stocks ranked strongest Bullish at top -> strongest Bearish at bottom
+  const funnelTotalCount = useMemo(
+    () =>
+      selectedSector === 'ALL'
+        ? universeList.length
+        : universeList.filter((s) => s.sector === selectedSector).length,
+    [universeList, selectedSector]
+  );
+
+  // Funnel list: cap SVG to top 50 bullish + bottom 50 bearish so Flow Map stays 60fps with 2,000 stocks
   const funnelSorted = useMemo(() => {
     const list =
       selectedSector === 'ALL'
         ? universeList
         : universeList.filter((s) => s.sector === selectedSector);
-    return [...list].sort((a, b) => b.strength - a.strength);
+    const sorted = [...list].sort((a, b) => b.strength - a.strength);
+    if (sorted.length <= 100) return sorted;
+    return [...sorted.slice(0, 50), ...sorted.slice(-50)];
   }, [universeList, selectedSector]);
 
   const hoveredStock = useMemo(
@@ -818,7 +830,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
           textAnchor="middle"
           className="fill-slate-400 text-[9px] font-mono"
         >
-          Ranked Funnel ({funnelSorted.length})
+          Ranked Funnel ({funnelTotalCount})
         </text>
       </svg>
     );
@@ -1016,10 +1028,15 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
   const renderAllStocksTileBoard = (
     title: string,
     side: 'bullish' | 'bearish',
-    rows: StockSetup[]
+    rows: StockSetup[],
+    limit: number,
+    onUpdateLimit: (next: number) => void
   ) => {
     const isBull = side === 'bullish';
     const invLabel = isBull ? 'S1' : 'R1';
+    const visibleRows = rows.slice(0, limit);
+    const hasMore = rows.length > visibleRows.length;
+    const nowMs = Date.now();
 
     return (
       <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0A0E15] overflow-hidden">
@@ -1034,7 +1051,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
             {isBull ? (
               <ArrowUpRight className="w-4 h-4 text-emerald-500 dark:text-[#00E599] shrink-0" />
             ) : (
-              <ArrowDownRight className="w-4 h-4 text-rose-500 dark:text-[#FF3B5C] shrink-0" />
+              <ArrowDownRight className="w-4 h-4 text-rose-500 dark:text-[#FF3B5C]" />
             )}
             <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white">
               {title}
@@ -1050,7 +1067,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
             </span>
           </div>
           <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            All Ranked · 5m BullsEye + Volume Profile
+            Showing {visibleRows.length}/{rows.length} · 5m BullsEye
           </span>
         </div>
 
@@ -1061,103 +1078,134 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
               : `No ${side} stocks match the current filter.`}
           </div>
         ) : (
-          <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {rows.map((stock) => {
-              const isPick = stock.ruleStatus === 'PICK';
-              const isHovered = hoveredSymbol === stock.symbol;
-              return (
-                <button
-                  key={stock.symbol}
-                  type="button"
-                  onMouseEnter={() => setHoveredSymbol(stock.symbol)}
-                  onMouseLeave={() => setHoveredSymbol(null)}
-                  onClick={() => onSelectStock(stock)}
-                  className={`text-left rounded-lg p-2.5 border transition-colors ${
-                    isPick
-                      ? isBull
-                        ? 'border-[#00E599]/80 bg-[#00E599]/[0.06] hover:bg-[#00E599]/[0.1]'
-                        : 'border-[#FF3B5C]/80 bg-[#FF3B5C]/[0.06] hover:bg-[#FF3B5C]/[0.1]'
-                      : isHovered
-                      ? isBull
-                        ? 'border-[#00E599]/50 bg-slate-50 dark:bg-[#0D141C]'
-                        : 'border-[#FF3B5C]/50 bg-slate-50 dark:bg-[#0D141C]'
-                      : isBull
-                      ? 'border-emerald-200/80 dark:border-[#00E599]/25 bg-slate-50/60 dark:bg-[#070B10] hover:border-[#00E599]/55'
-                      : 'border-rose-200/80 dark:border-[#FF3B5C]/25 bg-slate-50/60 dark:bg-[#070B10] hover:border-[#FF3B5C]/55'
-                  }`}
-                >
-                  {/* Tile Header: Monogram + Symbol + Rank */}
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
+          <>
+            <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {visibleRows.map((stock) => {
+                const isPick = stock.ruleStatus === 'PICK';
+                const isHovered = hoveredSymbol === stock.symbol;
+                const isFreshTick = Boolean(
+                  stock.lastTickAt && nowMs - stock.lastTickAt < 900
+                );
+                const tickFlashClass =
+                  isFreshTick && stock.lastTickDir === 'up'
+                    ? 'ring-1 ring-[#00E599]/80 bg-[#00E599]/[0.09]'
+                    : isFreshTick && stock.lastTickDir === 'down'
+                    ? 'ring-1 ring-[#FF3B5C]/80 bg-[#FF3B5C]/[0.09]'
+                    : '';
+
+                return (
+                  <button
+                    key={stock.symbol}
+                    type="button"
+                    onMouseEnter={() => setHoveredSymbol(stock.symbol)}
+                    onMouseLeave={() => setHoveredSymbol(null)}
+                    onClick={() => onSelectStock(stock)}
+                    className={`text-left rounded-lg p-2.5 border transition-colors ${
+                      isPick
+                        ? isBull
+                          ? 'border-[#00E599]/80 bg-[#00E599]/[0.06] hover:bg-[#00E599]/[0.1]'
+                          : 'border-[#FF3B5C]/80 bg-[#FF3B5C]/[0.06] hover:bg-[#FF3B5C]/[0.1]'
+                        : isHovered
+                        ? isBull
+                          ? 'border-[#00E599]/50 bg-slate-50 dark:bg-[#0D141C]'
+                          : 'border-[#FF3B5C]/50 bg-slate-50 dark:bg-[#0D141C]'
+                        : isBull
+                        ? 'border-emerald-200/80 dark:border-[#00E599]/25 bg-slate-50/60 dark:bg-[#070B10] hover:border-[#00E599]/55'
+                        : 'border-rose-200/80 dark:border-[#FF3B5C]/25 bg-slate-50/60 dark:bg-[#070B10] hover:border-[#FF3B5C]/55'
+                    } ${tickFlashClass}`}
+                  >
+                    {/* Tile Header: Monogram + Symbol + Rank */}
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-5 h-5 rounded text-[9px] font-mono font-bold inline-flex items-center justify-center shrink-0 ${
+                            isBull
+                              ? 'bg-[#00E599]/15 text-emerald-700 dark:text-[#00E599]'
+                              : 'bg-[#FF3B5C]/15 text-rose-700 dark:text-[#FF3B5C]'
+                          }`}
+                        >
+                          {getMonogram(stock.symbol)}
+                        </span>
+                        <span className="text-xs font-display font-bold text-slate-900 dark:text-white truncate">
+                          {stock.symbol}
+                        </span>
+                        {stock.eventRisk && (
+                          <ShieldAlert
+                            className="w-3 h-3 text-amber-500 shrink-0"
+                            aria-label={stock.eventRisk}
+                          />
+                        )}
+                      </div>
+                      <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border border-slate-200 dark:border-white/[0.12] text-slate-600 dark:text-slate-300 shrink-0">
+                        {String(stock.boardRank).padStart(2, '0')}
+                      </span>
+                    </div>
+
+                    {/* % Change + OI Build-Up + Conviction Dots */}
+                    <div className="flex items-center justify-between gap-1 mb-1.5">
                       <span
-                        className={`w-5 h-5 rounded text-[9px] font-mono font-bold inline-flex items-center justify-center shrink-0 ${
+                        className={`text-xs font-mono font-bold tabular-nums ${
                           isBull
-                            ? 'bg-[#00E599]/15 text-emerald-700 dark:text-[#00E599]'
-                            : 'bg-[#FF3B5C]/15 text-rose-700 dark:text-[#FF3B5C]'
-                        }`}
-                      >
-                        {getMonogram(stock.symbol)}
-                      </span>
-                      <span className="text-xs font-display font-bold text-slate-900 dark:text-white truncate">
-                        {stock.symbol}
-                      </span>
-                      {stock.eventRisk && (
-                        <ShieldAlert
-                          className="w-3 h-3 text-amber-500 shrink-0"
-                          aria-label={stock.eventRisk}
-                        />
-                      )}
-                    </div>
-                    <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border border-slate-200 dark:border-white/[0.12] text-slate-600 dark:text-slate-300 shrink-0">
-                      {String(stock.boardRank).padStart(2, '0')}
-                    </span>
-                  </div>
-
-                  {/* % Change + OI Build-Up + Conviction Dots */}
-                  <div className="flex items-center justify-between gap-1 mb-1.5">
-                    <span
-                      className={`text-xs font-mono font-bold tabular-nums ${
-                        isBull
-                          ? 'text-emerald-600 dark:text-[#00E599]'
-                          : 'text-rose-600 dark:text-[#FF3B5C]'
-                      }`}
-                    >
-                      {stock.pctChange >= 0 ? '+' : ''}
-                      {stock.pctChange.toFixed(2)}%
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 truncate max-w-[82px]">
-                        {stock.oiLabel}
-                      </span>
-                      <ConvictionDots count={stock.convictionDots} isBull={isBull} />
-                    </div>
-                  </div>
-
-                  {/* Live Candlesticks + OB Band + Volume Profile + White LTP Tag */}
-                  <MiniTileChart stock={stock} />
-
-                  {/* Footer: Z / S1 + R:R + Rule */}
-                  <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    <span>
-                      Z {formatINR(stock.orderBlock.zLevel)} · {invLabel}{' '}
-                      {formatINR(stock.orderBlock.invalidationLevel)}
-                    </span>
-                    <span
-                      className={`font-semibold ${
-                        isPick
-                          ? isBull
                             ? 'text-emerald-600 dark:text-[#00E599]'
                             : 'text-rose-600 dark:text-[#FF3B5C]'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      1:{stock.orderBlock.rrRatio.toFixed(1)} · {stock.ruleStatus}
-                    </span>
-                  </div>
+                        }`}
+                      >
+                        {stock.pctChange >= 0 ? '+' : ''}
+                        {stock.pctChange.toFixed(2)}%
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 truncate max-w-[82px]">
+                          {stock.oiLabel}
+                        </span>
+                        <ConvictionDots count={stock.convictionDots} isBull={isBull} />
+                      </div>
+                    </div>
+
+                    {/* Live Candlesticks + OB Band + Volume Profile + White LTP Tag */}
+                    <MiniTileChart stock={stock} />
+
+                    {/* Footer: Z / S1 + R:R + Rule */}
+                    <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      <span>
+                        Z {formatINR(stock.orderBlock.zLevel)} · {invLabel}{' '}
+                        {formatINR(stock.orderBlock.invalidationLevel)}
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          isPick
+                            ? isBull
+                              ? 'text-emerald-600 dark:text-[#00E599]'
+                              : 'text-rose-600 dark:text-[#FF3B5C]'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        1:{stock.orderBlock.rrRatio.toFixed(1)} · {stock.ruleStatus}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {hasMore && (
+              <div className="px-3 pb-3 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdateLimit(limit + 60)}
+                  className="px-3 py-1.5 text-xs font-mono font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#05080D] text-slate-700 dark:text-slate-200 hover:border-[#00E599]/50 transition-colors"
+                >
+                  Load +60 more ({rows.length - visibleRows.length} left)
                 </button>
-              );
-            })}
-          </div>
+                <button
+                  type="button"
+                  onClick={() => onUpdateLimit(rows.length)}
+                  className="px-3 py-1.5 text-xs font-mono font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+                >
+                  Show All ({rows.length})
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     );
@@ -1166,10 +1214,15 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
   const renderAllStocksTableBoard = (
     title: string,
     side: 'bullish' | 'bearish',
-    rows: StockSetup[]
+    rows: StockSetup[],
+    limit: number,
+    onUpdateLimit: (next: number) => void
   ) => {
     const isBull = side === 'bullish';
     const invLabel = isBull ? 'S1' : 'R1';
+    const visibleRows = rows.slice(0, Math.max(60, limit));
+    const hasMore = rows.length > visibleRows.length;
+    const nowMs = Date.now();
 
     return (
       <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0A0E15] overflow-hidden">
@@ -1194,7 +1247,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
             </span>
           </div>
           <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            Z / {invLabel} · Strength
+            Showing {visibleRows.length}/{rows.length} · Z / {invLabel}
           </span>
         </div>
 
@@ -1206,91 +1259,121 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
                 : `No ${side} stocks match the current filter.`}
             </div>
           ) : (
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-slate-50 dark:bg-[#05080D] border-b border-slate-200 dark:border-white/[0.08] text-[11px] text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th className="py-2 pl-3 pr-2 font-medium">Rank</th>
-                  <th className="py-2 px-2 font-medium">Symbol</th>
-                  <th className="py-2 px-2 font-medium text-right">
-                    {isMarketClosed ? 'Close / %' : 'LTP / %'}
-                  </th>
-                  <th className="py-2 px-2 font-medium text-right">Z / {invLabel}</th>
-                  <th className="py-2 pl-2 pr-3 font-medium text-right">Rule</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
-                {rows.map((stock) => {
-                  const isPick = stock.ruleStatus === 'PICK';
-                  return (
-                    <tr
-                      key={stock.symbol}
-                      onClick={() => onSelectStock(stock)}
-                      className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.04] ${
-                        isPick
-                          ? isBull
-                            ? 'bg-[#00E599]/[0.05]'
-                            : 'bg-[#FF3B5C]/[0.05]'
-                          : ''
-                      }`}
-                    >
-                      <td className="py-2 pl-3 pr-2 font-mono tabular-nums whitespace-nowrap">
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
-                          #{stock.boardRank}
-                        </span>{' '}
-                        <span className="text-[10px] text-slate-400">
-                          p{stock.percentile.toFixed(0)}
-                        </span>
-                      </td>
-                      <td className="py-2 px-2 whitespace-nowrap">
-                        <div className="font-display font-semibold text-slate-900 dark:text-white">
-                          {stock.symbol}
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                          {stock.sector}
-                        </div>
-                      </td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                        <div className="text-slate-900 dark:text-slate-100">
-                          ₹{formatINR(stock.ltp)}
-                        </div>
-                        <div
-                          className={`text-[10px] ${
-                            stock.pctChange >= 0
-                              ? 'text-emerald-600 dark:text-[#00E599]'
-                              : 'text-rose-600 dark:text-[#FF3B5C]'
-                          }`}
-                        >
-                          {stock.pctChange >= 0 ? '+' : ''}
-                          {stock.pctChange.toFixed(2)}%
-                        </div>
-                      </td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                        <div className="text-slate-800 dark:text-slate-200">
-                          {formatINR(stock.orderBlock.zLevel)}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          {invLabel} {formatINR(stock.orderBlock.invalidationLevel)}
-                        </div>
-                      </td>
-                      <td className="py-2 pl-2 pr-3 text-right whitespace-nowrap">
-                        <span
-                          className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 ${
-                            isPick
-                              ? isBull
-                                ? 'bg-[#00E599]/15 text-emerald-700 dark:text-[#00E599]'
-                                : 'bg-[#FF3B5C]/15 text-rose-700 dark:text-[#FF3B5C]'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {stock.ruleStatus}
-                          <ChevronRight className="w-3 h-3" />
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <>
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-50 dark:bg-[#05080D] border-b border-slate-200 dark:border-white/[0.08] text-[11px] text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2 pl-3 pr-2 font-medium">Rank</th>
+                    <th className="py-2 px-2 font-medium">Symbol</th>
+                    <th className="py-2 px-2 font-medium text-right">
+                      {isMarketClosed ? 'Close / %' : 'LTP / %'}
+                    </th>
+                    <th className="py-2 px-2 font-medium text-right">Z / {invLabel}</th>
+                    <th className="py-2 pl-2 pr-3 font-medium text-right">Rule</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                  {visibleRows.map((stock) => {
+                    const isPick = stock.ruleStatus === 'PICK';
+                    const isFreshTick = Boolean(
+                      stock.lastTickAt && nowMs - stock.lastTickAt < 900
+                    );
+                    const rowFlash =
+                      isFreshTick && stock.lastTickDir === 'up'
+                        ? 'bg-[#00E599]/[0.14]'
+                        : isFreshTick && stock.lastTickDir === 'down'
+                        ? 'bg-[#FF3B5C]/[0.14]'
+                        : '';
+                    return (
+                      <tr
+                        key={stock.symbol}
+                        onClick={() => onSelectStock(stock)}
+                        className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.04] ${
+                          rowFlash ||
+                          (isPick
+                            ? isBull
+                              ? 'bg-[#00E599]/[0.05]'
+                              : 'bg-[#FF3B5C]/[0.05]'
+                            : '')
+                        }`}
+                      >
+                        <td className="py-2 pl-3 pr-2 font-mono tabular-nums whitespace-nowrap">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                            #{stock.boardRank}
+                          </span>{' '}
+                          <span className="text-[10px] text-slate-400">
+                            p{stock.percentile.toFixed(0)}
+                          </span>
+                        </td>
+                        <td className="py-2 px-2 whitespace-nowrap">
+                          <div className="font-display font-semibold text-slate-900 dark:text-white">
+                            {stock.symbol}
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {stock.sector}
+                          </div>
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div className="text-slate-900 dark:text-slate-100">
+                            ₹{formatINR(stock.ltp)}
+                          </div>
+                          <div
+                            className={`text-[10px] ${
+                              stock.pctChange >= 0
+                                ? 'text-emerald-600 dark:text-[#00E599]'
+                                : 'text-rose-600 dark:text-[#FF3B5C]'
+                            }`}
+                          >
+                            {stock.pctChange >= 0 ? '+' : ''}
+                            {stock.pctChange.toFixed(2)}%
+                          </div>
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div className="text-slate-800 dark:text-slate-200">
+                            {formatINR(stock.orderBlock.zLevel)}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {invLabel} {formatINR(stock.orderBlock.invalidationLevel)}
+                          </div>
+                        </td>
+                        <td className="py-2 pl-2 pr-3 text-right whitespace-nowrap">
+                          <span
+                            className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 ${
+                              isPick
+                                ? isBull
+                                  ? 'bg-[#00E599]/15 text-emerald-700 dark:text-[#00E599]'
+                                  : 'bg-[#FF3B5C]/15 text-rose-700 dark:text-[#FF3B5C]'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {stock.ruleStatus}
+                            <ChevronRight className="w-3 h-3" />
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {hasMore && (
+                <div className="p-3 flex items-center justify-center gap-2 border-t border-slate-100 dark:border-white/[0.05]">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateLimit(Math.max(60, limit) + 100)}
+                    className="px-3 py-1.5 text-xs font-mono font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-[#05080D] text-slate-700 dark:text-slate-200 hover:border-[#00E599]/50 transition-colors"
+                  >
+                    Load +100 more ({rows.length - visibleRows.length} left)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateLimit(rows.length)}
+                    className="px-3 py-1.5 text-xs font-mono font-medium rounded-lg border border-slate-200 dark:border-white/[0.1] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+                  >
+                    Show All ({rows.length})
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1478,13 +1561,37 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
           {boardView === 'tiles' ? (
             <>
-              {renderAllStocksTileBoard('Bullish Stocks', 'bullish', sortedBullish)}
-              {renderAllStocksTileBoard('Bearish Stocks', 'bearish', sortedBearish)}
+              {renderAllStocksTileBoard(
+                'Bullish Stocks',
+                'bullish',
+                sortedBullish,
+                bullLimit,
+                setBullLimit
+              )}
+              {renderAllStocksTileBoard(
+                'Bearish Stocks',
+                'bearish',
+                sortedBearish,
+                bearLimit,
+                setBearLimit
+              )}
             </>
           ) : (
             <>
-              {renderAllStocksTableBoard('Bullish Stocks', 'bullish', sortedBullish)}
-              {renderAllStocksTableBoard('Bearish Stocks', 'bearish', sortedBearish)}
+              {renderAllStocksTableBoard(
+                'Bullish Stocks',
+                'bullish',
+                sortedBullish,
+                bullLimit,
+                setBullLimit
+              )}
+              {renderAllStocksTableBoard(
+                'Bearish Stocks',
+                'bearish',
+                sortedBearish,
+                bearLimit,
+                setBearLimit
+              )}
             </>
           )}
         </div>

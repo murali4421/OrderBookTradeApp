@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_JOURNAL_ENTRIES,
+  type MarketSnapshotData,
   TOTAL_SESSION_CANDLES,
   buildMarketSnapshot,
+  patchMarketSnapshotWithTicks,
 } from './data/fnoUniverse';
 import {
   fetchMarketFeedResilient,
   fetchSingleStockResilient,
   loadOfflineMarketCache,
+  subscribeLiveTickStream,
 } from './data/liveFeedClient';
 import { getIstMarketSchedule } from './data/marketSchedule';
 import {
   ActiveView,
   JournalEntry,
-  LiveStockQuote,
+  LiveTickUpdate,
   MarketFeedResponse,
   StockSetup,
   ThemeMode,
@@ -202,17 +205,24 @@ export default function App() {
     void fetchLiveMarket({ force: false, manual: false });
   }, [fetchLiveMarket]);
 
-  // Auto-refresh every 1 second (1000ms) for both stock list and active stock details
+  // Background scanner resync (discovers newly surging/dropping Top 1000 Bullish & Bearish stocks)
   useEffect(() => {
     if (!autoRefresh) return;
+    const intervalMs = liveFeed?.marketState === 'LIVE' ? 8000 : 25000;
     const timer = window.setInterval(() => {
       void fetchLiveMarket({ force: true, manual: false });
       if (selectedSymbol) {
         void fetchSelectedStockDetails(selectedSymbol);
       }
-    }, 1000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, selectedSymbol, fetchLiveMarket, fetchSelectedStockDetails]);
+  }, [
+    autoRefresh,
+    liveFeed?.marketState,
+    selectedSymbol,
+    fetchLiveMarket,
+    fetchSelectedStockDetails,
+  ]);
 
   // Immediate refresh whenever user clicks a stock to inspect its live details & 5m BullsEye chart
   useEffect(() => {
@@ -220,15 +230,6 @@ export default function App() {
       void fetchSelectedStockDetails(selectedSymbol);
     }
   }, [selectedSymbol, fetchSelectedStockDetails]);
-
-  const liveQuotesMap = useMemo(() => {
-    if (!liveFeed?.stocks?.length) return null;
-    const map: Record<string, LiveStockQuote> = {};
-    for (const q of liveFeed.stocks) {
-      map[q.symbol] = q;
-    }
-    return map;
-  }, [liveFeed]);
 
   const maxSessionCandles = useMemo(() => {
     if (!liveFeed?.stocks?.length) return TOTAL_SESSION_CANDLES;
@@ -238,10 +239,71 @@ export default function App() {
     );
   }, [liveFeed]);
 
-  const snapshot = useMemo(
-    () => buildMarketSnapshot(candleCount, 0, liveQuotesMap),
-    [candleCount, liveQuotesMap]
+  const [snapshot, setSnapshot] = useState<MarketSnapshotData>(() =>
+    buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, [])
   );
+
+  // Rebuild snapshot when full feed refreshes or replay scrubber moves
+  useEffect(() => {
+    setSnapshot(buildMarketSnapshot(candleCount, 0, liveFeed?.stocks || null));
+  }, [candleCount, liveFeed]);
+
+  // Real-time millisecond WebSocket / SSE tick stream
+  const tickStreamRef = useRef<ReturnType<typeof subscribeLiveTickStream> | null>(null);
+  const pendingTicksRef = useRef<Map<string, LiveTickUpdate>>(new Map());
+  const flushScheduledRef = useRef<number | null>(null);
+
+  const flushTickBatch = useCallback(() => {
+    flushScheduledRef.current = null;
+    if (pendingTicksRef.current.size === 0 || userScrubbedRef.current) {
+      pendingTicksRef.current.clear();
+      return;
+    }
+    const batch = pendingTicksRef.current;
+    pendingTicksRef.current = new Map();
+    setSnapshot((prev) => patchMarketSnapshotWithTicks(prev, batch));
+    const now = new Date();
+    const ms = String(now.getMilliseconds()).padStart(3, '0');
+    setLastSyncedLabel(`${getIstMarketSchedule().istTime}.${ms} IST`);
+  }, []);
+
+  useEffect(() => {
+    const syms = liveFeed?.stocks?.map((s) => s.symbol) || [];
+    if (!autoRefresh || syms.length === 0 || liveFeed?.marketState !== 'LIVE') {
+      if (tickStreamRef.current) {
+        tickStreamRef.current.close();
+        tickStreamRef.current = null;
+      }
+      return;
+    }
+
+    const handleTicks = (ticks: LiveTickUpdate[]) => {
+      for (const t of ticks) {
+        pendingTicksRef.current.set(t.symbol, t);
+      }
+      if (flushScheduledRef.current === null) {
+        flushScheduledRef.current = window.requestAnimationFrame(flushTickBatch);
+      }
+    };
+
+    if (!tickStreamRef.current) {
+      tickStreamRef.current = subscribeLiveTickStream(syms, handleTicks);
+    } else {
+      tickStreamRef.current.updateSymbols(syms);
+    }
+  }, [autoRefresh, liveFeed?.marketState, liveFeed?.stocks, flushTickBatch]);
+
+  useEffect(() => {
+    return () => {
+      if (flushScheduledRef.current !== null) {
+        window.cancelAnimationFrame(flushScheduledRef.current);
+      }
+      if (tickStreamRef.current) {
+        tickStreamRef.current.close();
+        tickStreamRef.current = null;
+      }
+    };
+  }, []);
 
   // Dynamically derived from live Indian sectors (zero hardcoded sector/symbol lists)
   const sectors = useMemo(

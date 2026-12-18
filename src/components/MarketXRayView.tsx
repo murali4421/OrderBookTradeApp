@@ -57,9 +57,17 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
       .sort((a, b) => Math.abs(b.avgStrength) - Math.abs(a.avgStrength));
   }, [allStocks, sectorFlow]);
 
+  const spectrumSample = useMemo(() => {
+    if (allStocks.length <= 180) return allStocks;
+    const sorted = [...allStocks].sort((a, b) => b.absStrength - a.absStrength);
+    const bulls = sorted.filter((s) => s.side === 'bullish').slice(0, 90);
+    const bears = sorted.filter((s) => s.side === 'bearish').slice(0, 90);
+    return [...bulls, ...bears];
+  }, [allStocks]);
+
   const spectrumDots = useMemo(
-    () => buildSpectrumStacks(allStocks, 35, -4.0, 4.0),
-    [allStocks]
+    () => buildSpectrumStacks(spectrumSample, 35, -4.0, 4.0),
+    [spectrumSample]
   );
 
   const maxSideStack = useMemo(() => {
@@ -94,10 +102,11 @@ export const MarketXRayView: React.FC<MarketXRayViewProps> = ({
     return fPadT + ((2.8 - clamped) / 5.6) * fPlotH;
   };
 
-  const sortedVisible = useMemo(
-    () => [...visibleStocks].sort((a, b) => b.strength - a.strength),
-    [visibleStocks]
-  );
+  const sortedVisible = useMemo(() => {
+    const sorted = [...visibleStocks].sort((a, b) => b.strength - a.strength);
+    if (sorted.length <= 120) return sorted;
+    return [...sorted.slice(0, 60), ...sorted.slice(-60)];
+  }, [visibleStocks]);
 
   const bullCount = visibleStocks.filter((s) => s.side === 'bullish').length;
   const bearCount = visibleStocks.filter((s) => s.side === 'bearish').length;

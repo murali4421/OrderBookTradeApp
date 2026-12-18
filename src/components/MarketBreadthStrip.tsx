@@ -80,9 +80,17 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
     allStocks[0]?.candles[Math.min(clampedCount - 1, (allStocks[0]?.candles.length || 1) - 1)]
       ?.time || formatCandleTime(Math.max(0, clampedCount - 1));
 
+  const spectrumSample = useMemo(() => {
+    if (allStocks.length <= 160) return allStocks;
+    const sorted = [...allStocks].sort((a, b) => b.absStrength - a.absStrength);
+    const bulls = sorted.filter((s) => s.side === 'bullish').slice(0, 80);
+    const bears = sorted.filter((s) => s.side === 'bearish').slice(0, 80);
+    return [...bulls, ...bears];
+  }, [allStocks]);
+
   const spectrumDots = useMemo(
-    () => buildSpectrumStacks(allStocks, 33, -4.0, 4.0),
-    [allStocks]
+    () => buildSpectrumStacks(spectrumSample, 33, -4.0, 4.0),
+    [spectrumSample]
   );
 
   const { leadingSector, laggingSector } = useMemo(() => {
@@ -163,7 +171,7 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
             </span>
             <span className="hidden sm:inline text-slate-300 dark:text-slate-700">|</span>
             <span className="hidden sm:inline">
-              {isFetchingFeed ? 'Syncing NSE...' : `1s Sync · ${lastSyncedLabel}`}
+              {isFetchingFeed ? 'Syncing NSE...' : `Live Tick · ${lastSyncedLabel}`}
             </span>
           </div>
         </div>
@@ -444,9 +452,9 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
               >
                 {autoRefresh
                   ? isLive
-                    ? '1s Live Sync On'
-                    : '1s Sync On'
-                  : '1s Sync Off'}
+                    ? 'Live Stream On'
+                    : 'Live Sync On'
+                  : 'Live Sync Off'}
               </button>
               <button
                 type="button"

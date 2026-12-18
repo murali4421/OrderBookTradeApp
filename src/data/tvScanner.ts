@@ -166,20 +166,58 @@ export function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
   };
 }
 
-export function buildTvMarketScanPayload(limit = 96) {
+export function buildTvMarketScanPayload(limit = 1000) {
   return {
     filter: [
       { left: 'exchange', operation: 'equal', right: 'NSE' },
       { left: 'type', operation: 'equal', right: 'stock' },
       { left: 'is_primary', operation: 'equal', right: true },
-      { left: 'close', operation: 'greater', right: 15 },
-      { left: 'volume', operation: 'greater', right: 50000 },
+      { left: 'close', operation: 'greater', right: 1 },
+      { left: 'volume', operation: 'greater', right: 100 },
     ],
     options: { lang: 'en' },
     markets: ['india'],
     symbols: { query: { types: [] }, tickers: [] },
     columns: TV_COLUMNS,
     sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
+    range: [0, limit],
+  };
+}
+
+export function buildTvBullishScanPayload(limit = 1000) {
+  return {
+    filter: [
+      { left: 'exchange', operation: 'equal', right: 'NSE' },
+      { left: 'type', operation: 'equal', right: 'stock' },
+      { left: 'is_primary', operation: 'equal', right: true },
+      { left: 'close', operation: 'greater', right: 1 },
+      { left: 'volume', operation: 'greater', right: 100 },
+      { left: 'change', operation: 'greater', right: 0 },
+    ],
+    options: { lang: 'en' },
+    markets: ['india'],
+    symbols: { query: { types: [] }, tickers: [] },
+    columns: TV_COLUMNS,
+    sort: { sortBy: 'change', sortOrder: 'desc' },
+    range: [0, limit],
+  };
+}
+
+export function buildTvBearishScanPayload(limit = 1000) {
+  return {
+    filter: [
+      { left: 'exchange', operation: 'equal', right: 'NSE' },
+      { left: 'type', operation: 'equal', right: 'stock' },
+      { left: 'is_primary', operation: 'equal', right: true },
+      { left: 'close', operation: 'greater', right: 1 },
+      { left: 'volume', operation: 'greater', right: 100 },
+      { left: 'change', operation: 'less', right: 0 },
+    ],
+    options: { lang: 'en' },
+    markets: ['india'],
+    symbols: { query: { types: [] }, tickers: [] },
+    columns: TV_COLUMNS,
+    sort: { sortBy: 'change', sortOrder: 'asc' },
     range: [0, limit],
   };
 }

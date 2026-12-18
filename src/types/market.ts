@@ -89,6 +89,17 @@ export interface MarketFeedResponse {
   stocks: LiveStockQuote[];
 }
 
+export interface LiveTickUpdate {
+  symbol: string;
+  ltp: number;
+  pointsChange?: number;
+  pctChange?: number;
+  volume?: number;
+  dayHigh?: number;
+  dayLow?: number;
+  timestampMs: number;
+}
+
 export interface StockSetup {
   symbol: string;
   name: string;
@@ -134,6 +145,8 @@ export interface StockSetup {
   techRating?: number;
   high52W?: number;
   low52W?: number;
+  lastTickDir?: 'up' | 'down';
+  lastTickAt?: number;
 }
 
 export interface SectorFlowItem {

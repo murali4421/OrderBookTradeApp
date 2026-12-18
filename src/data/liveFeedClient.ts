@@ -1,19 +1,25 @@
 import { buildLiveBridgeCandles } from './fnoUniverse.ts';
 import { getIstMarketSchedule } from './marketSchedule.ts';
 import { selectSessionQuotes } from './sessionFeedPolicy.ts';
+import { TvRealtimeStream } from './tvRealtimeSocket.ts';
 import {
   SYMBOL_REGEX,
   TRADINGVIEW_SCAN_URL,
   type TvScanRow,
-  buildTvMarketScanPayload,
+  buildTvBearishScanPayload,
+  buildTvBullishScanPayload,
   buildTvSingleSymbolPayload,
   parseTvQuote,
 } from './tvScanner.ts';
-import type { LiveStockQuote, MarketFeedResponse } from '../types/market.ts';
+import type {
+  LiveStockQuote,
+  LiveTickUpdate,
+  MarketFeedResponse,
+} from '../types/market.ts';
 
 const OFFLINE_FEED_STORAGE_KEY = 'bullseye_last_market_feed_v1';
 const BACKEND_COOLDOWN_MS = 60_000;
-const DIRECT_POLL_MIN_INTERVAL_MS = 2500;
+const DIRECT_POLL_MIN_INTERVAL_MS = 4000;
 
 let backendUnavailableUntilMs = 0;
 let lastDirectFetchMs = 0;
@@ -22,6 +28,10 @@ let lastDirectFeed: MarketFeedResponse | null = null;
 function isJsonResponse(res: Response): boolean {
   const ct = res.headers.get('content-type') || '';
   return ct.toLowerCase().includes('application/json');
+}
+
+export function isBackendAvailable(): boolean {
+  return Date.now() >= backendUnavailableUntilMs;
 }
 
 export function loadOfflineMarketCache(): MarketFeedResponse | null {
@@ -62,10 +72,10 @@ export function loadOfflineMarketCache(): MarketFeedResponse | null {
 export function saveOfflineMarketCache(feed: MarketFeedResponse): void {
   if (!feed || !Array.isArray(feed.stocks) || feed.stocks.length === 0) return;
   try {
-    // Store compact quotes with bounded candles so it fits comfortably in localStorage
-    const compactStocks = feed.stocks.slice(0, 96).map((s) => ({
+    // Strip candles in offline storage so up to 2,000 stocks fit cleanly within localStorage quota (~400KB)
+    const compactStocks = feed.stocks.slice(0, 2000).map((s) => ({
       ...s,
-      candles: Array.isArray(s.candles) ? s.candles.slice(-40) : [],
+      candles: [],
     }));
     const payload: MarketFeedResponse = {
       ...feed,
@@ -78,29 +88,44 @@ export function saveOfflineMarketCache(feed: MarketFeedResponse): void {
   }
 }
 
-async function fetchTvMarketDirect(limit = 96): Promise<MarketFeedResponse | null> {
+async function fetchTvMarketDirect(
+  limitPerSide = 1000
+): Promise<MarketFeedResponse | null> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 7000);
+  const timer = window.setTimeout(() => controller.abort(), 9000);
   try {
-    // Use text/plain to send a CORS-simple POST (TradingView allows Origin without Content-Type header)
-    const res = await fetch(TRADINGVIEW_SCAN_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=UTF-8',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(buildTvMarketScanPayload(limit)),
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { data?: TvScanRow[] };
+    // Use text/plain to send a CORS-simple POST (TradingView allows Origin without Content-Type preflight)
+    const headers = {
+      'Content-Type': 'text/plain;charset=UTF-8',
+      Accept: 'application/json',
+    };
+
+    const [bullRes, bearRes] = await Promise.all([
+      fetch(TRADINGVIEW_SCAN_URL, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildTvBullishScanPayload(limitPerSide)),
+        signal: controller.signal,
+      }),
+      fetch(TRADINGVIEW_SCAN_URL, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildTvBearishScanPayload(limitPerSide)),
+        signal: controller.signal,
+      }),
+    ]);
+
     const quotes: LiveStockQuote[] = [];
     const seen = new Set<string>();
-    for (const row of json.data || []) {
-      const parsed = parseTvQuote(row);
-      if (!parsed || seen.has(parsed.symbol)) continue;
-      seen.add(parsed.symbol);
-      quotes.push(parsed);
+    for (const res of [bullRes, bearRes]) {
+      if (!res.ok) continue;
+      const json = (await res.json()) as { data?: TvScanRow[] };
+      for (const row of json.data || []) {
+        const parsed = parseTvQuote(row);
+        if (!parsed || seen.has(parsed.symbol)) continue;
+        seen.add(parsed.symbol);
+        quotes.push(parsed);
+      }
     }
 
     if (quotes.length === 0) return null;
@@ -201,7 +226,6 @@ export async function fetchMarketFeedResilient(options: {
           }
         }
       } else if (res.status === 404 || !isJsonResponse(res)) {
-        // Static hosting (e.g. Azure Static Web Apps): /api/* is not served
         backendUnavailableUntilMs = Date.now() + BACKEND_COOLDOWN_MS;
       }
     } catch {
@@ -209,7 +233,7 @@ export async function fetchMarketFeedResilient(options: {
     }
   }
 
-  // 2. Direct browser TradingView India scan fallback (works on static hosts)
+  // 2. Direct browser TradingView Top 1000 Bullish + Top 1000 Bearish fallback
   if (
     !options.manual &&
     lastDirectFeed &&
@@ -223,7 +247,7 @@ export async function fetchMarketFeedResilient(options: {
     };
   }
 
-  const directFeed = await fetchTvMarketDirect(96);
+  const directFeed = await fetchTvMarketDirect(1000);
   if (directFeed) {
     if (directFeed.stocks.length > 0) {
       saveOfflineMarketCache(directFeed);
@@ -258,4 +282,80 @@ export async function fetchSingleStockResilient(
   }
 
   return fetchTvSingleQuoteDirect(symbol);
+}
+
+export interface LiveTickSubscription {
+  updateSymbols: (symbols: string[]) => void;
+  close: () => void;
+}
+
+/**
+ * Connects to the real-time millisecond tick stream:
+ * uses backend SSE `/api/nse/stream` when available, or opens TradingView's
+ * public WebSocket directly in the browser on static production hosts.
+ */
+export function subscribeLiveTickStream(
+  initialSymbols: string[],
+  onTicks: (ticks: LiveTickUpdate[]) => void
+): LiveTickSubscription {
+  let closed = false;
+  let eventSource: EventSource | null = null;
+  let wsStream: TvRealtimeStream | null = null;
+  let currentSymbols = initialSymbols;
+
+  const startDirectWs = () => {
+    if (closed || wsStream) return;
+    wsStream = new TvRealtimeStream((ticks) => {
+      if (!closed) onTicks(ticks);
+    });
+    wsStream.start(currentSymbols);
+  };
+
+  if (Date.now() >= backendUnavailableUntilMs && typeof EventSource !== 'undefined') {
+    try {
+      eventSource = new EventSource('/api/nse/stream');
+      eventSource.addEventListener('ticks', (ev) => {
+        if (closed) return;
+        try {
+          const parsed = JSON.parse((ev as MessageEvent).data) as LiveTickUpdate[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            onTicks(parsed);
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      });
+      eventSource.onerror = () => {
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        startDirectWs();
+      };
+    } catch {
+      startDirectWs();
+    }
+  } else {
+    startDirectWs();
+  }
+
+  return {
+    updateSymbols: (symbols: string[]) => {
+      currentSymbols = symbols;
+      if (wsStream) {
+        wsStream.setSymbols(symbols);
+      }
+    },
+    close: () => {
+      closed = true;
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      if (wsStream) {
+        wsStream.stop();
+        wsStream = null;
+      }
+    },
+  };
 }

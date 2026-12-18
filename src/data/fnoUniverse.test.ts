@@ -5,8 +5,10 @@ import {
   buildLiveBridgeCandles,
   buildMarketSnapshot,
   buildSpectrumStacks,
+  patchMarketSnapshotWithTicks,
 } from './fnoUniverse';
-import { LiveStockQuote } from '../types/market';
+import { decodeTvFrames, encodeTvFrame, parseTvQsdFrame } from './tvRealtimeSocket';
+import { LiveStockQuote, LiveTickUpdate } from '../types/market';
 
 function makeDynamicQuotes(): LiveStockQuote[] {
   const sectors = [
@@ -164,4 +166,52 @@ test('buildSpectrumStacks assigns every stock a valid bucket and marks strongest
     assert.ok(d.bucketIndex >= 0 && d.bucketIndex < 33);
     assert.ok(d.stackIndex >= 0);
   }
+});
+
+test('patchMarketSnapshotWithTicks incrementally updates LTP, tick direction, and rankings', () => {
+  const snap = buildMarketSnapshot(TOTAL_SESSION_CANDLES, 0, makeDynamicQuotes());
+  const target = snap.bullishBoard[5];
+  const boostedLtp = Number((target.prevClose * 1.12).toFixed(2));
+  const ticks = new Map<string, LiveTickUpdate>([
+    [
+      target.symbol,
+      {
+        symbol: target.symbol,
+        ltp: boostedLtp,
+        pctChange: 12.0,
+        volume: target.volume + 50000,
+        timestampMs: 1797568242411,
+      },
+    ],
+  ]);
+
+  const patched = patchMarketSnapshotWithTicks(snap, ticks);
+  const updated = patched.allStocks.find((s) => s.symbol === target.symbol)!;
+  assert.equal(updated.ltp, boostedLtp);
+  assert.equal(updated.lastTickDir, 'up');
+  assert.equal(updated.lastTickAt, 1797568242411);
+  assert.equal(patched.bullishBoard[0].symbol, target.symbol);
+  assert.equal(patched.bullishBoard[0].boardRank, 1);
+});
+
+test('decodeTvFrames and parseTvQsdFrame parse real-time TradingView millisecond frames', () => {
+  const f1 = encodeTvFrame('qsd', [
+    'qs_test',
+    {
+      n: 'NSE:RELIANCE',
+      s: 'ok',
+      v: { lp: 1245.3, ch: 15.2, chp: 1.24, volume: 2500000 },
+    },
+  ]);
+  const f2 = '~m~4~m~~h~1';
+  const frames = decodeTvFrames(f1 + f2);
+  assert.equal(frames.length, 2);
+  assert.equal(frames[1], '~h~1');
+
+  const tick = parseTvQsdFrame(frames[0], 1797568242411);
+  assert.ok(tick);
+  assert.equal(tick.symbol, 'RELIANCE');
+  assert.equal(tick.ltp, 1245.3);
+  assert.equal(tick.pctChange, 1.24);
+  assert.equal(tick.volume, 2500000);
 });

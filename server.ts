@@ -13,13 +13,20 @@ import {
   SYMBOL_REGEX,
   TRADINGVIEW_SCAN_URL,
   type TvScanRow,
-  buildTvMarketScanPayload,
+  buildTvBearishScanPayload,
+  buildTvBullishScanPayload,
   buildTvSingleSymbolPayload,
   formatIstDate,
   formatIstTime,
   parseTvQuote,
 } from './src/data/tvScanner.ts';
-import type { Candle, LiveStockQuote, MarketFeedResponse } from './src/types/market.ts';
+import { TvRealtimeStream } from './src/data/tvRealtimeSocket.ts';
+import type {
+  Candle,
+  LiveStockQuote,
+  LiveTickUpdate,
+  MarketFeedResponse,
+} from './src/types/market.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -96,7 +103,7 @@ async function tryFetchDirectNsePortal(): Promise<Map<string, NseDirectRow>> {
   if (Date.now() < nsePortalBlockedUntilMs) return map;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1600);
+  const timer = setTimeout(() => controller.abort(), 2200);
   try {
     const homeRes = await fetch('https://www.nseindia.com/', {
       headers: {
@@ -117,49 +124,57 @@ async function tryFetchDirectNsePortal(): Promise<Map<string, NseDirectRow>> {
       .filter(Boolean)
       .join('; ');
 
-    const apiRes = await fetch(
-      'https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20100',
-      {
-        headers: {
-          ...BROWSER_HEADERS,
-          Referer: 'https://www.nseindia.com/market-data/live-equity-market',
-          Cookie: cookieHeader,
-        },
-        signal: controller.signal,
-      }
+    const indices = ['NIFTY%20500', 'SECURITIES%20IN%20F%26O'];
+    const responses = await Promise.all(
+      indices.map((idx) =>
+        fetch(`https://www.nseindia.com/api/equity-stockIndices?index=${idx}`, {
+          headers: {
+            ...BROWSER_HEADERS,
+            Referer: 'https://www.nseindia.com/market-data/live-equity-market',
+            Cookie: cookieHeader,
+          },
+          signal: controller.signal,
+        }).catch(() => null)
+      )
     );
-    if (!apiRes.ok) {
-      nsePortalBlockedUntilMs = Date.now() + 120_000;
-      return map;
+
+    let anyOk = false;
+    for (const apiRes of responses) {
+      if (!apiRes || !apiRes.ok) continue;
+      anyOk = true;
+
+      const json = (await apiRes.json()) as {
+        timestamp?: string;
+        metadata?: { timestamp?: string };
+        data?: Array<Record<string, unknown>>;
+      };
+      const rawNseTs = json.metadata?.timestamp || json.timestamp || '';
+      const parsedNseMs = rawNseTs ? Date.parse(String(rawNseTs)) : NaN;
+      const nseSessionDate = Number.isFinite(parsedNseMs)
+        ? formatIstDate(Math.floor(parsedNseMs / 1000))
+        : undefined;
+
+      for (const row of json.data || []) {
+        const sym = String(row.symbol || '').toUpperCase().trim();
+        if (!sym || sym.includes('NIFTY') || !SYMBOL_REGEX.test(sym)) continue;
+        const ltp = Number(row.lastPrice || 0);
+        if (!(ltp > 0)) continue;
+        map.set(sym, {
+          symbol: sym,
+          ltp,
+          prevClose: Number(row.previousClose || 0),
+          open: Number(row.open || 0),
+          dayHigh: Number(row.dayHigh || 0),
+          dayLow: Number(row.dayLow || 0),
+          volume: Number(row.totalTradedVolume || 0),
+          pctChange: Number(row.pChange || 0),
+          sessionDate: nseSessionDate,
+        });
+      }
     }
 
-    const json = (await apiRes.json()) as {
-      timestamp?: string;
-      metadata?: { timestamp?: string };
-      data?: Array<Record<string, unknown>>;
-    };
-    const rawNseTs = json.metadata?.timestamp || json.timestamp || '';
-    const parsedNseMs = rawNseTs ? Date.parse(String(rawNseTs)) : NaN;
-    const nseSessionDate = Number.isFinite(parsedNseMs)
-      ? formatIstDate(Math.floor(parsedNseMs / 1000))
-      : undefined;
-
-    for (const row of json.data || []) {
-      const sym = String(row.symbol || '').toUpperCase().trim();
-      if (!sym || sym.includes('NIFTY') || !SYMBOL_REGEX.test(sym)) continue;
-      const ltp = Number(row.lastPrice || 0);
-      if (!(ltp > 0)) continue;
-      map.set(sym, {
-        symbol: sym,
-        ltp,
-        prevClose: Number(row.previousClose || 0),
-        open: Number(row.open || 0),
-        dayHigh: Number(row.dayHigh || 0),
-        dayLow: Number(row.dayLow || 0),
-        volume: Number(row.totalTradedVolume || 0),
-        pctChange: Number(row.pChange || 0),
-        sessionDate: nseSessionDate,
-      });
+    if (!anyOk) {
+      nsePortalBlockedUntilMs = Date.now() + 120_000;
     }
   } catch {
     nsePortalBlockedUntilMs = Date.now() + 120_000;
@@ -170,36 +185,47 @@ async function tryFetchDirectNsePortal(): Promise<Map<string, NseDirectRow>> {
 }
 
 /**
- * Dynamically reads live NSE India all-stocks & sectors from TradingView's
- * India Market Movers scanner (`stocks-india/market-movers-all-stocks`),
- * requiring zero hardcoded stock symbols.
+ * Dynamically reads Top 1000 Bullish + Top 1000 Bearish NSE India stocks
+ * from TradingView's India Market scanner in parallel.
  */
-async function fetchTradingViewIndiaStocks(limit = 100): Promise<LiveStockQuote[]> {
+async function fetchTradingViewIndiaStocks(limitPerSide = 1000): Promise<LiveStockQuote[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6500);
+  const timer = setTimeout(() => controller.abort(), 8500);
   try {
-    const res = await fetch(TRADINGVIEW_SCAN_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': BROWSER_HEADERS['User-Agent'],
-        Origin: 'https://www.tradingview.com',
-        Referer: 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/',
-      },
-      body: JSON.stringify(buildTvMarketScanPayload(limit)),
-      signal: controller.signal,
-    });
+    const headers = {
+      'Content-Type': 'application/json',
+      'User-Agent': BROWSER_HEADERS['User-Agent'],
+      Origin: 'https://www.tradingview.com',
+      Referer: 'https://www.tradingview.com/markets/stocks-india/market-movers-all-stocks/',
+    };
 
-    if (!res.ok) return [];
-    const json = (await res.json()) as { data?: TvScanRow[] };
+    const [bullRes, bearRes] = await Promise.all([
+      fetch(TRADINGVIEW_SCAN_URL, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildTvBullishScanPayload(limitPerSide)),
+        signal: controller.signal,
+      }),
+      fetch(TRADINGVIEW_SCAN_URL, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildTvBearishScanPayload(limitPerSide)),
+        signal: controller.signal,
+      }),
+    ]);
+
     const results: LiveStockQuote[] = [];
     const seen = new Set<string>();
 
-    for (const row of json.data || []) {
-      const parsed = parseTvQuote(row);
-      if (!parsed || seen.has(parsed.symbol)) continue;
-      seen.add(parsed.symbol);
-      results.push(parsed);
+    for (const res of [bullRes, bearRes]) {
+      if (!res.ok) continue;
+      const json = (await res.json()) as { data?: TvScanRow[] };
+      for (const row of json.data || []) {
+        const parsed = parseTvQuote(row);
+        if (!parsed || seen.has(parsed.symbol)) continue;
+        seen.add(parsed.symbol);
+        results.push(parsed);
+      }
     }
 
     return results;
@@ -437,7 +463,7 @@ async function fetchLiveMarketSnapshot(): Promise<MarketFeedResponse> {
   const schedule = getIstMarketSchedule();
 
   const [tvStocks, nseDirectMap] = await Promise.all([
-    fetchTradingViewIndiaStocks(96),
+    fetchTradingViewIndiaStocks(1000),
     tryFetchDirectNsePortal(),
   ]);
 
@@ -483,9 +509,9 @@ async function fetchLiveMarketSnapshot(): Promise<MarketFeedResponse> {
     }
   }
 
-  // Trigger non-blocking background 5m candle hydration strictly for the active session date
+  // Trigger non-blocking background 5m candle hydration for top 60 most active symbols
   scheduleBackgroundCandleSync(
-    sessionResult.stocks.map((q) => q.symbol),
+    sessionResult.stocks.slice(0, 60).map((q) => q.symbol),
     isEffectiveLive,
     sessionResult.sessionDate
   );
@@ -598,6 +624,53 @@ async function getMarketFeed(forceRefresh = false): Promise<MarketFeedResponse> 
   return feedCache.inFlight;
 }
 
+const sseClients = new Set<Response>();
+const pendingSseTicks = new Map<string, LiveTickUpdate>();
+let sseFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushSseTicks() {
+  sseFlushTimer = null;
+  if (pendingSseTicks.size === 0 || sseClients.size === 0) {
+    pendingSseTicks.clear();
+    return;
+  }
+  const batch = Array.from(pendingSseTicks.values());
+  pendingSseTicks.clear();
+  const payload = `event: ticks\ndata: ${JSON.stringify(batch)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(payload);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+const tvRealtimeStream = new TvRealtimeStream((ticks) => {
+  if (feedCache.payload && feedCache.payload.stocks.length > 0) {
+    const bySym = new Map(ticks.map((t) => [t.symbol, t]));
+    for (const q of feedCache.payload.stocks) {
+      const t = bySym.get(q.symbol);
+      if (!t) continue;
+      q.ltp = t.ltp;
+      if (t.pointsChange !== undefined) q.pointsChange = t.pointsChange;
+      if (t.pctChange !== undefined) q.pctChange = t.pctChange;
+      if (t.volume !== undefined) q.volume = Math.max(q.volume, t.volume);
+      if (t.dayHigh !== undefined) q.dayHigh = Math.max(q.dayHigh, t.dayHigh, t.ltp);
+      if (t.dayLow !== undefined) q.dayLow = Math.min(q.dayLow, t.dayLow, t.ltp);
+    }
+  }
+
+  if (sseClients.size > 0) {
+    for (const t of ticks) {
+      pendingSseTicks.set(t.symbol, t);
+    }
+    if (!sseFlushTimer) {
+      sseFlushTimer = setTimeout(flushSseTicks, 50);
+    }
+  }
+});
+
 async function startServer() {
   const app = express();
   const port = Number(process.env.PORT) || 3000;
@@ -608,10 +681,45 @@ async function startServer() {
     res.json({ ok: true, ...schedule });
   });
 
+  app.get('/api/nse/stream', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    sseClients.add(res);
+    res.write(': connected\n\n');
+
+    if (feedCache.payload?.stocks?.length) {
+      tvRealtimeStream.start(feedCache.payload.stocks.map((s) => s.symbol));
+    }
+
+    const keepalive = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(keepalive);
+        sseClients.delete(res);
+      }
+    }, 15_000);
+
+    req.on('close', () => {
+      clearInterval(keepalive);
+      sseClients.delete(res);
+    });
+  });
+
   app.get('/api/nse/market', async (req: Request, res: Response) => {
     try {
       const force = req.query.refresh === '1';
       const data = await getMarketFeed(force);
+      if (data.stocks.length > 0) {
+        const syms = data.stocks.map((s) => s.symbol);
+        if (data.marketState === 'LIVE') {
+          tvRealtimeStream.start(syms);
+          tvRealtimeStream.setSymbols(syms);
+        }
+      }
       res.setHeader('Cache-Control', 'no-store');
       res.json(data);
     } catch (err) {
