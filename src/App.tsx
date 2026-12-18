@@ -10,12 +10,14 @@ import {
   fetchMarketFeedResilient,
   fetchSingleStockResilient,
   loadOfflineMarketCache,
+  searchMarketSymbolResilient,
   subscribeLiveTickStream,
 } from './data/liveFeedClient';
 import { getIstMarketSchedule } from './data/marketSchedule';
 import {
   ActiveView,
   JournalEntry,
+  LiveStockQuote,
   LiveTickUpdate,
   MarketFeedResponse,
   StockSetup,
@@ -32,6 +34,21 @@ import { LogTradeModal } from './components/LogTradeModal';
 
 const JOURNAL_STORAGE_KEY = 'bullseye_journal_entries_v1';
 const THEME_STORAGE_KEY = 'bullseye_theme_v1';
+
+function mergeDiscoveredStocks(
+  baseStocks: LiveStockQuote[],
+  discovered: Map<string, LiveStockQuote>
+): LiveStockQuote[] {
+  if (discovered.size === 0) return baseStocks;
+  const seen = new Set(baseStocks.map((s) => s.symbol));
+  const extras: LiveStockQuote[] = [];
+  for (const [sym, q] of discovered.entries()) {
+    if (!seen.has(sym)) {
+      extras.push(q);
+    }
+  }
+  return extras.length > 0 ? [...extras, ...baseStocks] : baseStocks;
+}
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('terminal');
@@ -57,6 +74,7 @@ export default function App() {
 
   const fetchInFlightRef = useRef(false);
   const stockFetchInFlightRef = useRef(false);
+  const searchedStocksMapRef = useRef<Map<string, LiveStockQuote>>(new Map());
 
   // Market terminal state
   const [candleCount, setCandleCount] = useState(TOTAL_SESSION_CANDLES);
@@ -65,6 +83,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSector, setSelectedSector] = useState('ALL');
   const [picksOnly, setPicksOnly] = useState(false);
+  const [isSearchingLiveSymbol, setIsSearchingLiveSymbol] = useState(false);
+  const [liveNotFoundQuery, setLiveNotFoundQuery] = useState<string | null>(null);
 
   // Selected stock modal
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
@@ -135,16 +155,26 @@ export default function App() {
           manual: options.manual,
         });
         if (data && Array.isArray(data.stocks)) {
+          const mergedStocks = mergeDiscoveredStocks(
+            data.stocks,
+            searchedStocksMapRef.current
+          );
+          const mergedPayload: MarketFeedResponse = {
+            ...data,
+            stocks: mergedStocks,
+            stockCount: mergedStocks.length,
+          };
+
           setLiveFeed((prev) => {
             // Preserve non-empty cached/previous snapshot if transient empty occurs outside 09:15-09:24 open
-            if (data.stocks.length === 0 && prev?.stocks?.length) {
+            if (mergedPayload.stocks.length === 0 && prev?.stocks?.length) {
               return prev;
             }
-            return data;
+            return mergedPayload;
           });
-          if (data.stocks.length > 0) {
+          if (mergedPayload.stocks.length > 0) {
             const maxLen = Math.max(
-              ...data.stocks.map((s) => s.candles?.length || 0),
+              ...mergedPayload.stocks.map((s) => s.candles?.length || 0),
               12
             );
             if (!userScrubbedRef.current) {
@@ -180,6 +210,7 @@ export default function App() {
       const freshStock = await fetchSingleStockResilient(symbol);
       if (!freshStock) return;
 
+      searchedStocksMapRef.current.set(freshStock.symbol, freshStock);
       setLiveFeed((prev) => {
         if (!prev) return prev;
         const exists = prev.stocks.some((s) => s.symbol === freshStock.symbol);
@@ -191,6 +222,7 @@ export default function App() {
         return {
           ...prev,
           stocks: updatedStocks,
+          stockCount: updatedStocks.length,
         };
       });
     } catch {
@@ -205,10 +237,10 @@ export default function App() {
     void fetchLiveMarket({ force: false, manual: false });
   }, [fetchLiveMarket]);
 
-  // Background scanner resync (discovers newly surging/dropping Top 1000 Bullish & Bearish stocks)
+  // Background scanner resync (discovers newly active stocks across all NSE + BSE listings)
   useEffect(() => {
     if (!autoRefresh) return;
-    const intervalMs = liveFeed?.marketState === 'LIVE' ? 8000 : 25000;
+    const intervalMs = liveFeed?.marketState === 'LIVE' ? 15_000 : 45_000;
     const timer = window.setInterval(() => {
       void fetchLiveMarket({ force: true, manual: false });
       if (selectedSymbol) {
@@ -248,6 +280,109 @@ export default function App() {
     setSnapshot(buildMarketSnapshot(candleCount, 0, liveFeed?.stocks || null));
   }, [candleCount, liveFeed]);
 
+  // Live on-demand symbol lookup: if user searches a stock not in the loaded feed,
+  // search live NSE/BSE market directly and inject it or show "Not found searched symbol".
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    setLiveNotFoundQuery(null);
+
+    if (trimmed.length < 2) {
+      setIsSearchingLiveSymbol(false);
+      return;
+    }
+
+    const qLower = trimmed.toLowerCase();
+    const cleanUpper = trimmed.toUpperCase().replace(/[^A-Z0-9&_-]/g, '');
+
+    const localMatches = snapshot.allStocks.filter(
+      (s) =>
+        s.symbol.toLowerCase().includes(qLower) ||
+        s.name.toLowerCase().includes(qLower) ||
+        s.sector.toLowerCase().includes(qLower) ||
+        (s.industry || '').toLowerCase().includes(qLower)
+    );
+    const hasExactSymbol = Boolean(
+      cleanUpper && snapshot.allStocks.some((s) => s.symbol === cleanUpper)
+    );
+
+    const looksLikeTickerQuery =
+      cleanUpper.length >= 2 &&
+      cleanUpper === trimmed.toUpperCase() &&
+      !hasExactSymbol;
+
+    if (localMatches.length > 0 && !looksLikeTickerQuery) {
+      setIsSearchingLiveSymbol(false);
+      return;
+    }
+
+    let cancelled = false;
+    const debounceId = window.setTimeout(async () => {
+      if (cancelled) return;
+      setIsSearchingLiveSymbol(true);
+      try {
+        const result = await searchMarketSymbolResilient(trimmed);
+        if (cancelled) return;
+
+        if (result.found && result.stocks.length > 0) {
+          for (const stock of result.stocks) {
+            searchedStocksMapRef.current.set(stock.symbol, stock);
+          }
+
+          setLiveFeed((prev) => {
+            const existingStocks = prev?.stocks || [];
+            const bySymbol = new Map(existingStocks.map((s) => [s.symbol, s]));
+            for (const q of result.stocks) {
+              bySymbol.set(q.symbol, q);
+            }
+            const updatedStocks = Array.from(bySymbol.values());
+            const sectorSet = new Set(updatedStocks.map((s) => s.sector));
+
+            if (prev) {
+              return {
+                ...prev,
+                stocks: updatedStocks,
+                stockCount: updatedStocks.length,
+                sectorCount: sectorSet.size,
+              };
+            }
+
+            const nowSchedule = getIstMarketSchedule();
+            return {
+              marketState: nowSchedule.status,
+              statusLabel: nowSchedule.statusLabel,
+              windowLabel: nowSchedule.windowLabel,
+              istDate: nowSchedule.istDate,
+              istTime: nowSchedule.istTime,
+              sessionDate: nowSchedule.istDate,
+              sourcePortal: 'https://www.tradingview.com/markets/stocks-india/',
+              feedMode: nowSchedule.isMarketLive ? 'NSE_LIVE' : 'NSE_LAST_SESSION',
+              fetchedAt: new Date().toISOString(),
+              stockCount: updatedStocks.length,
+              sectorCount: sectorSet.size,
+              stocks: updatedStocks,
+            };
+          });
+          setLiveNotFoundQuery(null);
+        } else if (localMatches.length === 0) {
+          setLiveNotFoundQuery(trimmed);
+        }
+      } catch {
+        if (!cancelled && localMatches.length === 0) {
+          setLiveNotFoundQuery(trimmed);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsSearchingLiveSymbol(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(debounceId);
+    };
+  }, [searchQuery, snapshot.allStocks]);
+
   // Real-time millisecond WebSocket / SSE tick stream
   const tickStreamRef = useRef<ReturnType<typeof subscribeLiveTickStream> | null>(null);
   const pendingTicksRef = useRef<Map<string, LiveTickUpdate>>(new Map());
@@ -268,14 +403,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const syms = liveFeed?.stocks?.map((s) => s.symbol) || [];
-    if (!autoRefresh || syms.length === 0 || liveFeed?.marketState !== 'LIVE') {
+    const stocks = liveFeed?.stocks || [];
+    if (!autoRefresh || stocks.length === 0 || liveFeed?.marketState !== 'LIVE') {
       if (tickStreamRef.current) {
         tickStreamRef.current.close();
         tickStreamRef.current = null;
       }
       return;
     }
+
+    const searchedTickers = Array.from(searchedStocksMapRef.current.values()).map(
+      (s) => `${s.exchange === 'BSE' ? 'BSE' : 'NSE'}:${s.symbol}`
+    );
+    const feedTickers = stocks
+      .slice(0, 1800)
+      .map((s) => `${s.exchange === 'BSE' ? 'BSE' : 'NSE'}:${s.symbol}`);
+    const syms = Array.from(new Set([...searchedTickers, ...feedTickers])).slice(0, 1800);
 
     const handleTicks = (ticks: LiveTickUpdate[]) => {
       for (const t of ticks) {
@@ -341,6 +484,11 @@ export default function App() {
     () => filterList(snapshot.bearishBoard),
     [snapshot.bearishBoard, searchQuery, selectedSector, picksOnly]
   );
+
+  const filteredNeutral = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    return filterList(snapshot.allStocks.filter((s) => s.side === 'neutral'));
+  }, [snapshot.allStocks, searchQuery, selectedSector, picksOnly]);
 
   const neutralCount = snapshot.allStocks.filter(
     (s) => s.side === 'neutral'
@@ -429,6 +577,8 @@ export default function App() {
               neutralCount={neutralCount}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
+              isSearchingLive={isSearchingLiveSymbol}
+              notFoundQuery={liveNotFoundQuery}
               selectedSector={selectedSector}
               onSelectSector={setSelectedSector}
               sectors={sectors}
@@ -454,6 +604,10 @@ export default function App() {
               allStocks={snapshot.allStocks}
               bullishBoard={filteredBullish}
               bearishBoard={filteredBearish}
+              neutralMatches={filteredNeutral}
+              searchQuery={searchQuery}
+              isSearchingLive={isSearchingLiveSymbol}
+              notFoundQuery={liveNotFoundQuery}
               sectorFlow={snapshot.sectorFlow}
               selectedSector={selectedSector}
               onSelectSector={setSelectedSector}

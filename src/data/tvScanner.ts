@@ -30,6 +30,7 @@ export const TV_COLUMNS = [
   'price_52_week_high',
   'price_52_week_low',
   'time',
+  'exchange',
 ];
 
 export function formatIstTime(unixSeconds: number): string {
@@ -67,16 +68,22 @@ export function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
   const symbol = String(d[0] || '').toUpperCase().trim();
   if (!symbol || !SYMBOL_REGEX.test(symbol)) return null;
 
+  const exchangeFromTicker =
+    row.s && row.s.includes(':') ? row.s.split(':')[0].toUpperCase().trim() : undefined;
+  const exchange =
+    (d[20] ? String(d[20]).toUpperCase().trim() : '') || exchangeFromTicker || 'NSE';
+
   const name = String(d[1] || symbol).trim();
   const ltp = Number(d[2]);
-  const pctChange = Number(d[3]);
+  const pctChangeRaw = Number(d[3]);
+  const pctChange = Number.isFinite(pctChangeRaw) ? pctChangeRaw : 0;
   const pointsChangeRaw = Number(d[4]);
   const openRaw = Number(d[5]);
   const highRaw = Number(d[6]);
   const lowRaw = Number(d[7]);
   const volumeRaw = Number(d[8]);
 
-  if (!Number.isFinite(ltp) || ltp <= 0 || !Number.isFinite(pctChange)) {
+  if (!Number.isFinite(ltp) || ltp <= 0) {
     return null;
   }
 
@@ -98,7 +105,7 @@ export function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
       ? roundTick(lowRaw)
       : Math.min(open, ltp);
   const volume =
-    Number.isFinite(volumeRaw) && volumeRaw > 0 ? Math.round(volumeRaw) : 10000;
+    Number.isFinite(volumeRaw) && volumeRaw >= 0 ? Math.round(volumeRaw) : 0;
 
   const sector =
     String(d[9] || 'Indian Equities').trim() || 'Indian Equities';
@@ -142,6 +149,7 @@ export function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
   return {
     symbol,
     name,
+    exchange,
     sector,
     industry,
     ltp: roundTick(ltp),
@@ -166,32 +174,33 @@ export function parseTvQuote(row: TvScanRow): LiveStockQuote | null {
   };
 }
 
-export function buildTvMarketScanPayload(limit = 1000) {
+/**
+ * Queries ALL Indian market stocks (NSE + BSE) dynamically in pages of `end - start`.
+ */
+export function buildTvAllIndiaScanPayload(start: number, end: number) {
   return {
     filter: [
-      { left: 'exchange', operation: 'equal', right: 'NSE' },
-      { left: 'type', operation: 'equal', right: 'stock' },
-      { left: 'is_primary', operation: 'equal', right: true },
-      { left: 'close', operation: 'greater', right: 1 },
-      { left: 'volume', operation: 'greater', right: 100 },
+      { left: 'exchange', operation: 'in_range', right: ['NSE', 'BSE'] },
+      { left: 'type', operation: 'in_range', right: ['stock', 'dr', 'fund'] },
     ],
     options: { lang: 'en' },
     markets: ['india'],
     symbols: { query: { types: [] }, tickers: [] },
     columns: TV_COLUMNS,
     sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
-    range: [0, limit],
+    range: [start, end],
   };
+}
+
+export function buildTvMarketScanPayload(limit = 3000) {
+  return buildTvAllIndiaScanPayload(0, limit);
 }
 
 export function buildTvBullishScanPayload(limit = 1000) {
   return {
     filter: [
-      { left: 'exchange', operation: 'equal', right: 'NSE' },
-      { left: 'type', operation: 'equal', right: 'stock' },
-      { left: 'is_primary', operation: 'equal', right: true },
-      { left: 'close', operation: 'greater', right: 1 },
-      { left: 'volume', operation: 'greater', right: 100 },
+      { left: 'exchange', operation: 'in_range', right: ['NSE', 'BSE'] },
+      { left: 'type', operation: 'in_range', right: ['stock', 'dr', 'fund'] },
       { left: 'change', operation: 'greater', right: 0 },
     ],
     options: { lang: 'en' },
@@ -206,11 +215,8 @@ export function buildTvBullishScanPayload(limit = 1000) {
 export function buildTvBearishScanPayload(limit = 1000) {
   return {
     filter: [
-      { left: 'exchange', operation: 'equal', right: 'NSE' },
-      { left: 'type', operation: 'equal', right: 'stock' },
-      { left: 'is_primary', operation: 'equal', right: true },
-      { left: 'close', operation: 'greater', right: 1 },
-      { left: 'volume', operation: 'greater', right: 100 },
+      { left: 'exchange', operation: 'in_range', right: ['NSE', 'BSE'] },
+      { left: 'type', operation: 'in_range', right: ['stock', 'dr', 'fund'] },
       { left: 'change', operation: 'less', right: 0 },
     ],
     options: { lang: 'en' },
@@ -222,9 +228,72 @@ export function buildTvBearishScanPayload(limit = 1000) {
   };
 }
 
-export function buildTvSingleSymbolPayload(symbol: string) {
+export function buildTvSingleSymbolPayload(symbol: string, exchange = 'NSE') {
   return {
-    symbols: { tickers: [`NSE:${symbol}`] },
+    symbols: { tickers: [`${exchange}:${symbol}`, `NSE:${symbol}`, `BSE:${symbol}`] },
     columns: TV_COLUMNS,
   };
+}
+
+/**
+ * Builds TradingView India scanner queries to find any searched symbol or company name
+ * across ALL NSE & BSE instruments (stocks, ETFs, funds, DRs, REITs) without volume caps.
+ */
+export function buildTvSearchPayloads(rawQuery: string) {
+  const clean = rawQuery.trim();
+  const upperSym = clean.toUpperCase().replace(/[^A-Z0-9&_-]/g, '');
+  const payloads: Array<Record<string, unknown>> = [];
+
+  if (upperSym && SYMBOL_REGEX.test(upperSym)) {
+    payloads.push({
+      symbols: { tickers: [`NSE:${upperSym}`, `BSE:${upperSym}`] },
+      columns: TV_COLUMNS,
+    });
+  }
+
+  payloads.push({
+    filter: [
+      { left: 'name', operation: 'match', right: clean },
+      { left: 'exchange', operation: 'in_range', right: ['NSE', 'BSE'] },
+    ],
+    options: { lang: 'en' },
+    markets: ['india'],
+    columns: TV_COLUMNS,
+    sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
+    range: [0, 25],
+  });
+
+  if (clean.length >= 3) {
+    payloads.push({
+      filter: [
+        { left: 'description', operation: 'match', right: clean },
+        { left: 'exchange', operation: 'in_range', right: ['NSE', 'BSE'] },
+      ],
+      options: { lang: 'en' },
+      markets: ['india'],
+      columns: TV_COLUMNS,
+      sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
+      range: [0, 25],
+    });
+  }
+
+  return payloads;
+}
+
+/**
+ * Deduplicates quotes by symbol, preferring NSE over BSE when listed on both exchanges.
+ */
+export function mergeExchangeQuotes(quotes: LiveStockQuote[]): LiveStockQuote[] {
+  const bySymbol = new Map<string, LiveStockQuote>();
+  for (const q of quotes) {
+    const existing = bySymbol.get(q.symbol);
+    if (!existing) {
+      bySymbol.set(q.symbol, q);
+      continue;
+    }
+    if (existing.exchange !== 'NSE' && q.exchange === 'NSE') {
+      bySymbol.set(q.symbol, q);
+    }
+  }
+  return Array.from(bySymbol.values());
 }

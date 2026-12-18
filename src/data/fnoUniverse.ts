@@ -449,6 +449,7 @@ export function buildMarketSnapshot(
       return {
         symbol: live.symbol,
         name: live.name || live.symbol,
+        exchange: live.exchange,
         sector: live.sector || 'Other Indian Equities',
         industry: live.industry,
         lotSize: estimateNseLotSize(ltp),

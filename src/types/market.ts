@@ -51,6 +51,7 @@ export type OiBuildupLabel =
 export interface LiveStockQuote {
   symbol: string;
   name: string;
+  exchange?: string;
   sector: string;
   industry?: string;
   ltp: number;
@@ -103,6 +104,7 @@ export interface LiveTickUpdate {
 export interface StockSetup {
   symbol: string;
   name: string;
+  exchange?: string;
   sector: string;
   industry?: string;
   lotSize: number;

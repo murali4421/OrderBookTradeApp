@@ -8,6 +8,11 @@ import {
   patchMarketSnapshotWithTicks,
 } from './fnoUniverse';
 import { decodeTvFrames, encodeTvFrame, parseTvQsdFrame } from './tvRealtimeSocket';
+import {
+  buildTvAllIndiaScanPayload,
+  buildTvSearchPayloads,
+  mergeExchangeQuotes,
+} from './tvScanner';
 import { LiveStockQuote, LiveTickUpdate } from '../types/market';
 
 function makeDynamicQuotes(): LiveStockQuote[] {
@@ -214,4 +219,43 @@ test('decodeTvFrames and parseTvQsdFrame parse real-time TradingView millisecond
   assert.equal(tick.ltp, 1245.3);
   assert.equal(tick.pctChange, 1.24);
   assert.equal(tick.volume, 2500000);
+});
+
+test('mergeExchangeQuotes prefers NSE over BSE and retains BSE-only symbols', () => {
+  const baseQuote = makeDynamicQuotes()[0];
+  const bseDup: LiveStockQuote = {
+    ...baseQuote,
+    symbol: 'RELIANCE',
+    exchange: 'BSE',
+    ltp: 1200,
+  };
+  const nseDup: LiveStockQuote = {
+    ...baseQuote,
+    symbol: 'RELIANCE',
+    exchange: 'NSE',
+    ltp: 1201,
+  };
+  const bseOnly: LiveStockQuote = {
+    ...baseQuote,
+    symbol: 'BSEONLYCO',
+    exchange: 'BSE',
+    ltp: 45,
+  };
+
+  const merged = mergeExchangeQuotes([bseDup, nseDup, bseOnly]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged.find((q) => q.symbol === 'RELIANCE')?.exchange, 'NSE');
+  assert.equal(merged.find((q) => q.symbol === 'RELIANCE')?.ltp, 1201);
+  assert.equal(merged.find((q) => q.symbol === 'BSEONLYCO')?.exchange, 'BSE');
+});
+
+test('buildTvAllIndiaScanPayload and buildTvSearchPayloads cover all NSE/BSE pages and searches', () => {
+  const page = buildTvAllIndiaScanPayload(3000, 6000);
+  assert.deepEqual(page.range, [3000, 6000]);
+  assert.deepEqual(page.markets, ['india']);
+
+  const payloads = buildTvSearchPayloads('MRF');
+  assert.equal(payloads.length, 3);
+  const tickerPayload = payloads[0] as { symbols?: { tickers?: string[] } };
+  assert.deepEqual(tickerPayload.symbols?.tickers, ['NSE:MRF', 'BSE:MRF']);
 });

@@ -70,6 +70,8 @@ export function parseTvQsdFrame(payload: string, nowMs: number): LiveTickUpdate 
   }
 }
 
+const MAX_WS_SYMBOLS = 1850;
+
 export class TvRealtimeStream {
   private ws: WebSocket | null = null;
   private sessionId = `qs_${Math.random().toString(36).slice(2, 10)}`;
@@ -87,7 +89,7 @@ export class TvRealtimeStream {
 
   start(initialSymbols: string[] = []): void {
     this.isStopped = false;
-    this.desiredSymbols = Array.from(new Set(initialSymbols));
+    this.desiredSymbols = Array.from(new Set(initialSymbols)).slice(0, MAX_WS_SYMBOLS);
     if (!this.ws) {
       this.connect();
     }
@@ -112,7 +114,7 @@ export class TvRealtimeStream {
   }
 
   setSymbols(symbols: string[]): void {
-    const deduped = Array.from(new Set(symbols));
+    const deduped = Array.from(new Set(symbols)).slice(0, MAX_WS_SYMBOLS);
     this.desiredSymbols = deduped;
     if (!this.isConnected || !this.ws || this.ws.readyState !== 1) return;
 
@@ -123,10 +125,13 @@ export class TvRealtimeStream {
 
   private subscribeBatch(symbols: string[]): void {
     if (!this.ws || this.ws.readyState !== 1 || symbols.length === 0) return;
+    const remainingCapacity = MAX_WS_SYMBOLS - this.subscribedSymbols.size;
+    if (remainingCapacity <= 0) return;
+    const capped = symbols.slice(0, remainingCapacity);
     const chunkSize = 250;
-    for (let i = 0; i < symbols.length; i += chunkSize) {
-      const chunk = symbols.slice(i, i + chunkSize);
-      const tickers = chunk.map((s) => `NSE:${s}`);
+    for (let i = 0; i < capped.length; i += chunkSize) {
+      const chunk = capped.slice(i, i + chunkSize);
+      const tickers = chunk.map((s) => (s.includes(':') ? s : `NSE:${s}`));
       this.ws.send(encodeTvFrame('quote_add_symbols', [this.sessionId, ...tickers]));
       for (const s of chunk) this.subscribedSymbols.add(s);
     }

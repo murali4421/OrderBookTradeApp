@@ -14,6 +14,10 @@ interface TerminalBoardsProps {
   allStocks?: StockSetup[];
   bullishBoard: StockSetup[];
   bearishBoard: StockSetup[];
+  neutralMatches?: StockSetup[];
+  searchQuery?: string;
+  isSearchingLive?: boolean;
+  notFoundQuery?: string | null;
   sectorFlow: SectorFlowItem[];
   selectedSector: string;
   onSelectSector: (sector: string) => void;
@@ -482,6 +486,10 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
   allStocks,
   bullishBoard,
   bearishBoard,
+  neutralMatches = [],
+  searchQuery = '',
+  isSearchingLive = false,
+  notFoundQuery = null,
   sectorFlow,
   selectedSector,
   onSelectSector,
@@ -1074,7 +1082,11 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
         {rows.length === 0 ? (
           <div className="py-12 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
             {isLoading
-              ? `Loading live ${side} NSE stocks from TradingView & NSE India...`
+              ? `Loading live ${side} NSE & BSE stocks from TradingView & NSE India...`
+              : isSearchingLive && searchQuery.trim()
+              ? `Searching live market for "${searchQuery.trim()}"...`
+              : notFoundQuery
+              ? `Not found searched symbol "${notFoundQuery}" in live market.`
               : `No ${side} stocks match the current filter.`}
           </div>
         ) : (
@@ -1255,7 +1267,11 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
           {rows.length === 0 ? (
             <div className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
               {isLoading
-                ? `Loading live ${side} NSE stocks...`
+                ? `Loading live ${side} NSE & BSE stocks...`
+                : isSearchingLive && searchQuery.trim()
+                ? `Searching live market for "${searchQuery.trim()}"...`
+                : notFoundQuery
+                ? `Not found searched symbol "${notFoundQuery}" in live market.`
                 : `No ${side} stocks match the current filter.`}
             </div>
           ) : (
@@ -1509,7 +1525,7 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <div>
             <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white">
-              {isMarketClosed ? 'Closing' : 'Live'} Bullish & Bearish BullsEye Boards — All NSE India Stocks ({bullishBoard.length + bearishBoard.length})
+              {isMarketClosed ? 'Closing' : 'Live'} Bullish & Bearish BullsEye Boards — All India Market Stocks ({bullishBoard.length + bearishBoard.length})
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Every Bullish and Bearish stock displayed with 5m BullsEye zone, horizontal liquidity profile, and {isMarketClosed ? 'Closing' : 'LTP'} tag · Click any card for full chart
@@ -1557,6 +1573,74 @@ export const TerminalBoards: React.FC<TerminalBoardsProps> = ({
             </div>
           </div>
         </div>
+
+        {isSearchingLive &&
+          bullishBoard.length === 0 &&
+          bearishBoard.length === 0 &&
+          neutralMatches.length === 0 && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] px-4 py-3 text-xs font-mono text-emerald-700 dark:text-[#00E599]">
+              Searching live NSE &amp; BSE market for &ldquo;{searchQuery.trim()}&rdquo;...
+            </div>
+          )}
+
+        {!isSearchingLive &&
+          notFoundQuery &&
+          bullishBoard.length === 0 &&
+          bearishBoard.length === 0 &&
+          neutralMatches.length === 0 && (
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/[0.07] px-4 py-4 text-center">
+              <div className="text-xs font-mono font-semibold text-rose-600 dark:text-[#FF3B5C]">
+                Not found searched symbol &ldquo;{notFoundQuery}&rdquo; in live market.
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                Checked all live NSE &amp; BSE listed stocks, ETFs, and company names.
+              </div>
+            </div>
+          )}
+
+        {searchQuery.trim() && neutralMatches.length > 0 && (
+          <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0A0E15] overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between bg-slate-50 dark:bg-white/[0.03]">
+              <h3 className="text-xs font-display font-bold text-slate-900 dark:text-white">
+                Matched Flat / Neutral Live Stocks ({neutralMatches.length})
+              </h3>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                Click any match to inspect chart
+              </span>
+            </div>
+            <div className="p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {neutralMatches.slice(0, 24).map((stock) => (
+                <button
+                  key={stock.symbol}
+                  type="button"
+                  onClick={() => onSelectStock(stock)}
+                  className="text-left rounded-lg p-2.5 border border-slate-200 dark:border-white/[0.1] bg-slate-50/70 dark:bg-[#070B10] hover:border-[#00E599]/50 transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-xs font-display font-bold text-slate-900 dark:text-white truncate">
+                      {stock.symbol}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                      {stock.exchange || 'NSE'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                    <span className="text-slate-800 dark:text-slate-200 font-semibold">
+                      ₹{formatINR(stock.ltp)}
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {stock.pctChange >= 0 ? '+' : ''}
+                      {stock.pctChange.toFixed(2)}%
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-1">
+                    {stock.name}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
           {boardView === 'tiles' ? (

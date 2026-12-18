@@ -23,6 +23,8 @@ interface MarketBreadthStripProps {
   neutralCount: number;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  isSearchingLive?: boolean;
+  notFoundQuery?: string | null;
   selectedSector: string;
   onSelectSector: (sector: string) => void;
   sectors: string[];
@@ -52,6 +54,8 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
   neutralCount,
   searchQuery,
   onSearchChange,
+  isSearchingLive = false,
+  notFoundQuery = null,
   selectedSector,
   onSelectSector,
   sectors,
@@ -357,8 +361,8 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Filter symbol or sector..."
-                aria-label="Filter symbol or sector"
+                placeholder="Search any NSE/BSE symbol..."
+                aria-label="Filter or search live symbol or sector"
                 className="pl-8 pr-7 py-1.5 w-48 sm:w-56 text-xs rounded-lg bg-slate-50 dark:bg-[#05080D] border border-slate-200 dark:border-white/[0.1] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#00E599]"
               />
               {searchQuery && (
@@ -372,6 +376,16 @@ export const MarketBreadthStrip: React.FC<MarketBreadthStripProps> = ({
                 </button>
               )}
             </div>
+            {isSearchingLive && (
+              <span className="text-[11px] font-mono text-emerald-600 dark:text-[#00E599]">
+                Searching live market...
+              </span>
+            )}
+            {!isSearchingLive && notFoundQuery && (
+              <span className="text-[11px] font-mono text-rose-600 dark:text-[#FF3B5C]">
+                Not found searched symbol &ldquo;{notFoundQuery}&rdquo;
+              </span>
+            )}
 
             <select
               value={selectedSector}
